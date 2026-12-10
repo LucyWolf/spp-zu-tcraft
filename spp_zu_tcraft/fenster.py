@@ -7,10 +7,12 @@ import traceback
 
 from PySide6.QtCore import QObject, QSettings, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                               QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from . import VERSION
+from . import texte
 from .texte import tr
 
 
@@ -107,6 +109,17 @@ class Fenster(QMainWindow):
         self.aufl.setCurrentIndex([1024, 2048, 4096].index(int(self.einst.value("aufloesung", 2048))))
         zeile.addWidget(self.aufl)
         zeile.addStretch(1)
+        self.zahnrad = QToolButton()
+        self.zahnrad.setText("⚙")
+        self.zahnrad.setIcon(QIcon.fromTheme("configure", QIcon.fromTheme("preferences-system")))
+        self.zahnrad.setToolButtonStyle(Qt.ToolButtonTextOnly if self.zahnrad.icon().isNull() else Qt.ToolButtonIconOnly)
+        f = self.zahnrad.font()
+        f.setPointSizeF(f.pointSizeF() * 1.4)
+        self.zahnrad.setFont(f)
+        self.zahnrad.setToolTip(tr("Einstellungen"))
+        self.zahnrad.setAutoRaise(True)
+        self.zahnrad.clicked.connect(self.einstellungen)
+        zeile.addWidget(self.zahnrad)
         lay.addLayout(zeile)
 
         zeile = QHBoxLayout()
@@ -314,6 +327,9 @@ class Fenster(QMainWindow):
         if self.ziel:
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(self.ziel)))
 
+    def einstellungen(self):
+        Einstellungen(self).exec()
+
     def closeEvent(self, e):
         if self.arbeiter and self.faden:
             self.arbeiter.stopp = True
@@ -322,6 +338,155 @@ class Fenster(QMainWindow):
         if getattr(self, "_tc_faden", None) is not None:
             self._tc_faden.quit()
             self._tc_faden.wait(120000)
+        super().closeEvent(e)
+
+
+class Einstellungen(QDialog):
+    """Das Zahnrad: Sprache und Updates."""
+
+    def __init__(self, fenster):
+        super().__init__(fenster)
+        self.fenster = fenster
+        self.setWindowTitle(tr("Einstellungen"))
+        self.setMinimumWidth(420)
+        self.info = None
+        self.faden = None
+        lay = QVBoxLayout(self)
+
+        zeile = QHBoxLayout()
+        zeile.addWidget(QLabel(tr("Sprache:")))
+        self.sprache = QComboBox()
+        self.sprache.addItem("English", "en")
+        self.sprache.addItem("Deutsch", "de")
+        self.sprache.setCurrentIndex(0 if texte.ENGLISCH else 1)
+        self.sprache.currentIndexChanged.connect(self.sprache_gewaehlt)
+        zeile.addWidget(self.sprache)
+        zeile.addStretch(1)
+        lay.addLayout(zeile)
+
+        lay.addSpacing(12)
+        lay.addWidget(QLabel(tr("Installierte Version: %s") % VERSION))
+        zeile = QHBoxLayout()
+        self.suchen = QPushButton(tr("Nach Updates suchen"))
+        self.suchen.clicked.connect(self.update_suchen)
+        zeile.addWidget(self.suchen)
+        self.installieren = QPushButton(tr("Update installieren"))
+        self.installieren.setVisible(False)
+        self.installieren.clicked.connect(self.update_installieren)
+        zeile.addWidget(self.installieren)
+        zeile.addStretch(1)
+        lay.addLayout(zeile)
+        self.stand = QLabel("")
+        self.stand.setWordWrap(True)
+        self.stand.setOpenExternalLinks(True)
+        lay.addWidget(self.stand)
+        self.balken = QProgressBar()
+        self.balken.setRange(0, 1000)
+        self.balken.setTextVisible(False)
+        self.balken.setVisible(False)
+        lay.addWidget(self.balken)
+
+        lay.addStretch(1)
+        zeile = QHBoxLayout()
+        zeile.addStretch(1)
+        zu = QPushButton(tr("Schließen"))
+        zu.clicked.connect(self.close)
+        zeile.addWidget(zu)
+        lay.addLayout(zeile)
+
+    def sprache_gewaehlt(self):
+        sprache = self.sprache.currentData()
+        QSettings().setValue("sprache", sprache)
+        texte.setzen(sprache)
+        if self.fenster.faden is None:
+            # Fenster in der neuen Sprache neu aufbauen
+            neu = Fenster()
+            neu.setGeometry(self.fenster.geometry())
+            if self.fenster.spp:
+                neu.datei_gewaehlt(self.fenster.spp)
+            QApplication.instance()._fenster = neu
+            neu.show()
+            self.fenster.close()
+            self.close()
+            neu.einstellungen()
+
+    def _hintergrund(self, aufgabe, fertig, fehler):
+        self.faden = QThread()
+        self.arb = _Arbeiter(aufgabe)
+        self.arb.moveToThread(self.faden)
+        self.faden.started.connect(self.arb.los)
+        self.arb.fertig.connect(fertig)
+        self.arb.fehler.connect(fehler)
+        self.arb.stand.connect(self._stand)
+        self.faden.start()
+
+    def _ende(self):
+        if self.faden is not None:
+            self.faden.quit()
+            self.faden.wait()
+        self.faden = None
+
+    def _stand(self, text, anteil):
+        if text:
+            self.stand.setText(text)
+        if anteil >= 0:
+            self.balken.setVisible(True)
+            self.balken.setValue(int(anteil * 1000))
+
+    def update_suchen(self):
+        from . import aktualisieren as akt
+        self.suchen.setEnabled(False)
+        self.installieren.setVisible(False)
+        self.stand.setText(tr("Suche …"))
+        self._hintergrund(lambda arb: akt.neueste(), self._gefunden, self._fehler)
+
+    def _gefunden(self, info):
+        from . import aktualisieren as akt
+        self._ende()
+        self.suchen.setEnabled(True)
+        self.info = info
+        if not akt.ist_neuer(info):
+            self.stand.setText(tr("Version %s ist die neueste.") % VERSION)
+            return
+        text = tr("Version %s ist da (du hast %s).") % (info["version"], VERSION)
+        if akt.kann_selbst():
+            self.installieren.setVisible(True)
+        else:
+            text += ' <a href="%s">%s</a>' % (akt.SEITE, tr("Download-Seite öffnen"))
+        self.stand.setText(text)
+
+    def update_installieren(self):
+        from . import aktualisieren as akt
+        if self.fenster.faden is not None:
+            self.stand.setText(tr("Während des Umwandelns geht das nicht."))
+            return
+        self.installieren.setEnabled(False)
+        self.suchen.setEnabled(False)
+        info = self.info
+
+        def aufgabe(arb):
+            akt.installieren(info, fortschritt=lambda a: arb.stand.emit("", a),
+                             stand=lambda t: arb.stand.emit(t, -1.0))
+            return True
+        self._hintergrund(aufgabe, self._installiert, self._fehler)
+
+    def _installiert(self, _):
+        self._ende()
+        self.stand.setText(tr("Fertig – das Programm startet neu."))
+        QApplication.instance().processEvents()
+        QApplication.instance().quit()
+
+    def _fehler(self, text):
+        from . import aktualisieren as akt
+        self._ende()
+        self.suchen.setEnabled(True)
+        self.installieren.setEnabled(True)
+        self.balken.setVisible(False)
+        self.stand.setText('%s <a href="%s">%s</a>' % (text, akt.SEITE, tr("Download-Seite öffnen")))
+
+    def closeEvent(self, e):
+        if self.faden is not None:
+            self.faden.wait(60000)
         super().closeEvent(e)
 
 
@@ -337,7 +502,9 @@ def main(probe=False):
     app.setApplicationName("spp-zu-tcraft")
     app.setDesktopFileName("spp-zu-tcraft")
     app.setWindowIcon(_symbol())
+    texte.setzen(QSettings().value("sprache", "en"))
     f = Fenster()
+    app._fenster = f
     f.show()
     if probe:
         app.processEvents()

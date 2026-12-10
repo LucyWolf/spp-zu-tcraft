@@ -27,6 +27,10 @@ class SppFehler(Exception):
     pass
 
 
+class SppKlarerFehler(SppFehler):
+    """Fehler mit einer Meldung, die für Menschen gedacht ist (nicht weiter einpacken)."""
+
+
 # ---------------------------------------------------------------- document.bin
 
 _FEST = {0x01: ("<f", 4), 0x02: ("<2f", 8), 0x03: ("<3f", 12), 0x04: ("<4f", 16), 0x05: ("<i", 4),
@@ -79,13 +83,13 @@ class _Dok:
                 k = self.text()
                 obj[k] = self.wert(self.u8())
             if self.o != ende:
-                raise SppFehler("document.bin: Objekt %s endet bei %d statt %d" % (obj["__class"], self.o, ende))
+                raise SppFehler("document.bin: object %s ends at %d instead of %d" % (obj["__class"], self.o, ende))
             return obj
         if t in (0x11, 0x13):
             self.u32()
             n = self.u32()
             return [self.wert(self.u8()) for _ in range(n)]
-        raise SppFehler("document.bin: unbekannter Typ %#x bei %d" % (t, self.o))
+        raise SppFehler("document.bin: unknown type %#x at %d" % (t, self.o))
 
 
 class _DokV1(_Dok):
@@ -106,12 +110,12 @@ class _DokV1(_Dok):
         w = self.u32()
         if w != 0xFFFFFFFF:
             if w >= len(self.klassen):
-                raise SppFehler("document.bin: unbekannte Klasse %d bei %d" % (w, self.o))
+                raise SppFehler("document.bin: unknown class %d at %d" % (w, self.o))
             return self.klassen[w]
         name = self.text()
         n = self.u32()
         if n > 512:
-            raise SppFehler("document.bin: Klasse %s mit %d Feldern bei %d" % (name, n, self.o))
+            raise SppFehler("document.bin: class %s with %d fields at %d" % (name, n, self.o))
         felder = [(self.text(), self.u32()) for _ in range(n)]
         self.klassen.append((name, felder))
         return self.klassen[-1]
@@ -142,22 +146,22 @@ class _DokV1(_Dok):
         if t == 19:
             n = self.u32()
             if n > len(self.d):
-                raise SppFehler("document.bin: Liste mit %d Einträgen bei %d" % (n, self.o))
+                raise SppFehler("document.bin: list with %d entries at %d" % (n, self.o))
             return [o for o in (self.objekt() for _ in range(n)) if o is not None]
         if t == 17:
             n = self.u32()
             if n == 0:
                 return []
             if n > len(self.d):
-                raise SppFehler("document.bin: Liste mit %d Einträgen bei %d" % (n, self.o))
+                raise SppFehler("document.bin: list with %d entries at %d" % (n, self.o))
             k = self.klasse()
             return [self.felder(k) for _ in range(n)]
-        raise SppFehler("document.bin: unbekannter Typ %d bei %d" % (t, self.o))
+        raise SppFehler("document.bin: unknown type %d at %d" % (t, self.o))
 
 
 def dokument_lesen(d: bytes) -> dict:
     if len(d) < 20 or d[:4] != b"\xdd\x2f\x7c\x1b":
-        raise SppFehler("document.bin: unbekanntes Format")
+        raise SppFehler("document.bin: unknown format")
     version = struct.unpack_from("<I", d, 4)[0]
     if version == 0:
         p = _Dok(d)
@@ -168,9 +172,9 @@ def dokument_lesen(d: bytes) -> dict:
         p.o = 20
         wurzel = p.objekt()
         if p.o != len(d):
-            raise SppFehler("document.bin: endet bei %d statt %d" % (p.o, len(d)))
+            raise SppFehler("document.bin: ends at %d instead of %d" % (p.o, len(d)))
         return wurzel
-    raise SppFehler(tr("Diese Painter-Version wird noch nicht unterstützt (Dokument-Version %d)") % version)
+    raise SppKlarerFehler(tr("Diese Painter-Version wird noch nicht unterstützt (Dokument-Version %d)") % version)
 
 
 # ---------------------------------------------------------------- Qt-Kopf (Cache, Bilder)
@@ -210,7 +214,7 @@ def _qt_kopf(d: bytes):
             v = d[o:o + ln] if ln != 0xFFFFFFFF else b""
             o += len(v)
         else:
-            raise SppFehler("Unbekannter Qt-Typ %d" % t)
+            raise SppFehler("unknown Qt type %d" % t)
         m[k] = v
     return m, o
 
@@ -227,7 +231,7 @@ def _cache_textur(d: bytes) -> np.ndarray:
         except Exception:
             continue
     if roh is None:
-        raise SppFehler("Textur-Cache nicht lesbar")
+        raise SppFehler("texture cache not readable")
     w, h = m["width"], m["height"]
     ch = len(roh) // (w * h)
     return np.frombuffer(roh, np.uint8).reshape(h, w, ch)[::-1]
@@ -242,7 +246,7 @@ def _bild(d: bytes) -> np.ndarray:
         roh = d[o:o + m["dataSizeRaw"]]
     fmt = m.get("format", "BGRA8")
     if fmt != "BGRA8":
-        raise SppFehler("Bildformat %s wird noch nicht unterstützt" % fmt)
+        raise SppFehler(tr("Bildformat %s wird noch nicht unterstützt") % fmt)
     a = np.frombuffer(roh, np.uint8).reshape(m["height"], m["pitch"] // 4, 4)[:, :m["width"]]
     return a[..., [2, 1, 0, 3]].copy()
 
@@ -262,12 +266,12 @@ class Mesh:
 def szene(b: bytes):
     """Meshes und Materialnamen aus paint/scene.assbin."""
     if not b.startswith(b"ASSIMP.binary-dump") or len(b) < 540:
-        raise SppFehler("Kein Modell in der Datei")
+        raise SppKlarerFehler(tr("Kein Modell in der Datei"))
     w = lambda at: struct.unpack_from("<I", b, at)[0]  # noqa: E731
     pos = 524 + w(524)
     anzahl = w(pos)
     if not 0 < anzahl < 100000:
-        raise SppFehler("Modell: unerwartete Mesh-Anzahl %d" % anzahl)
+        raise SppFehler("mesh: unexpected mesh count %d" % anzahl)
     meshes = []
     for _ in range(anzahl):
         laenge = w(pos + 4)
@@ -277,7 +281,7 @@ def szene(b: bytes):
         prim, mat, bits = w(q), w(q + 4), w(q + 8)
         q += 12
         if prim != 4:
-            raise SppFehler("Modell: %s ist nicht aus Dreiecken" % name)
+            raise SppFehler("mesh: %s is not made of triangles" % name)
 
         def vec(k):
             nonlocal q
@@ -305,9 +309,9 @@ def szene(b: bytes):
         F = np.frombuffer(b, np.uint32, nf * 5, q + 4).reshape(nf, 5)
         q += 4 + nf * 20
         if not (F[:, 1] == 3).all():
-            raise SppFehler("Modell: %s hat Flächen, die keine Dreiecke sind" % name)
+            raise SppFehler("mesh: %s has faces that are not triangles" % name)
         if UV is None:
-            raise SppFehler("Modell: %s hat keine UVs" % name)
+            raise SppFehler("mesh: %s has no UVs" % name)
         meshes.append(Mesh(name, mat, P, N, UV, F[:, 2:].astype(np.int64)))
         pos += laenge
     namen = []
@@ -352,8 +356,15 @@ class SppDatei:
             raise SppFehler(tr("Das ist keine lesbare .spp-Datei (%s)") % e)
         if "paint" not in self.h:
             raise SppFehler(tr("Die Datei enthält kein Painter-Projekt"))
-        self.dok = dokument_lesen(bytes(self.h["paint/document.bin"][()]))
-        self.meshes, namen, uids = szene(bytes(self.h["paint/scene.assbin"][()]))
+        try:
+            self.dok = dokument_lesen(bytes(self.h["paint/document.bin"][()]))
+            self.meshes, namen, uids = szene(bytes(self.h["paint/scene.assbin"][()]))
+        except SppKlarerFehler:
+            raise
+        except SppFehler as e:
+            raise SppFehler(tr("Die Projektdatei ist beschädigt oder unvollständig (%s)") % e)
+        except (struct.error, IndexError, KeyError, ValueError) as e:
+            raise SppFehler(tr("Die Projektdatei ist beschädigt oder unvollständig (%s)") % e)
         self.mesh_materialnamen = namen
         uid2name = dict(zip(uids, namen))
         self.materialien = []

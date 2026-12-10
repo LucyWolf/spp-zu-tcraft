@@ -25,7 +25,9 @@ def main():
         import numpy as np
         from PIL import Image  # noqa: F401
 
-        from . import VERSION, umwandeln, zerlegen  # noqa: F401
+        import certifi  # noqa: F401
+
+        from . import VERSION, aktualisieren, fenster, umwandeln, zerlegen  # noqa: F401
         from .spp import dokument_lesen  # noqa: F401
         assert lz4.block.decompress(lz4.block.compress(b"spp" * 100)) == b"spp" * 100
         assert np.allclose(zerlegen.srgb(zerlegen.lin(np.linspace(0, 1, 11))), np.linspace(0, 1, 11), atol=1e-6)
@@ -35,12 +37,14 @@ def main():
         from .fenster import main as fenster
         return fenster(probe=True)
     ap = argparse.ArgumentParser(prog="spp-zu-tcraft",
-                                 description="Substance-Painter-Projekt (.spp) in TextureCraft-Projekt (.tcraft) umwandeln")
+                                 description="Convert a Substance Painter project (.spp) into a TextureCraft project (.tcraft)")
     ap.add_argument("spp")
     ap.add_argument("ziel", nargs="?")
     ap.add_argument("--aufloesung", "--resolution", type=int, default=2048, choices=[512, 1024, 2048, 4096])
-    ap.add_argument("--texturecraft", help="TextureCraft: Programm, AppImage oder texturecraft-cli")
+    ap.add_argument("--texturecraft", help="TextureCraft: program, AppImage or texturecraft-cli")
     a = ap.parse_args(args)
+    from . import texte
+    texte.setzen(os.environ.get("SPP_ZU_TCRAFT_SPRACHE", "en"))
     from .umwandeln import umwandeln
     ziel = a.ziel or os.path.splitext(a.spp)[0] + ".tcraft"
 

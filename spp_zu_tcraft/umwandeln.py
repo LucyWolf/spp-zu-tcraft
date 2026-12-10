@@ -17,8 +17,6 @@ from .spp import SppDatei, obj_schreiben
 from .texturecraft import TextureCraft, finden
 
 KANAELE = ("baseColor", "roughness", "metallic", "height", "normal")
-REST_NAME = tr("Rest aus Substance (nicht nachbaubar)")
-RELIEF_NAME = tr("Relief aus Substance")
 
 
 @dataclass
@@ -266,9 +264,9 @@ class Umwandler:
             hat_h = h is not None and np.abs(h).max() > 1e-3
             hat_n = n is not None and (np.abs(n - [0.5, 0.5, 1.0]).max(-1) > 0.02).mean() > 0.001
             if hat_h or hat_n:
-                relief = {"name": RELIEF_NAME, "art": "relief", "sichtbar": True, "hatMaske": False,
+                relief = {"name": tr("Relief aus Substance"), "art": "relief", "sichtbar": True, "hatMaske": False,
                           "hoehe": h if hat_h else None, "normal": n if hat_n else None, "hinweise": []}
-                sb.hinweise.append(tr("Höhe/Normal als fertiges Bild in „%s“ (unterste Ebene)") % RELIEF_NAME)
+                sb.hinweise.append(tr("Höhe/Normal als fertiges Bild in „%s“ (unterste Ebene)") % tr("Relief aus Substance"))
             vor = None
             if relief:
                 vor = self._anlegen(relief, None, None, vorher)
@@ -294,7 +292,7 @@ class Umwandler:
             try:
                 self._fertigbild(ts, E, vorher)
             except Exception as e2:
-                sb.fehler += "; auch das fertige Bild ging nicht: %s" % e2
+                sb.fehler += "; " + tr("auch das fertige Bild ging nicht: %s") % e2
 
     def _bilder_pruefen(self, nodes, F, cov):
         """Sichtbare Bild-Ebenen suchen. Eine ohne Maske, deren Bild nicht 1:1 auf den UVs liegt (in Painter
@@ -426,7 +424,7 @@ class Umwandler:
                 try:
                     tc("layer.blend", layer=lid, channel=ch, mode=mode, opacity=op)
                 except Exception as e:
-                    n["hinweise"].append("Mischmodus %s: %s" % (ch, e))
+                    n["hinweise"].append(tr("Mischmodus %s: %s") % (ch, e))
         if unter is not None:
             tc("layer.move", layer=lid, above=unter)
         m = n.get("maskenbild")
@@ -515,7 +513,7 @@ class Umwandler:
         maske = _dehnen(abw, 2) & _dehnen(self.abdeckung[ts], 2)
         cov = self.abdeckung[ts]
         sb.rest = float((maske & cov).sum() / max(cov.sum(), 1))
-        self._fertigbild(ts, self.ergebnisse[ts], [], name=REST_NAME, maske=maske)
+        self._fertigbild(ts, self.ergebnisse[ts], [], name=tr("Rest aus Substance (nicht nachbaubar)"), maske=maske)
         sb.ebenen += 1
 
 

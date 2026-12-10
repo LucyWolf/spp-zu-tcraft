@@ -39,7 +39,7 @@ def _aus_appimage(appimage: str) -> str:
                        stderr=subprocess.PIPE, text=True)
     if r.returncode != 0 or not os.path.isfile(cli):
         shutil.rmtree(ziel, ignore_errors=True)
-        raise TcFehler("Das TextureCraft-AppImage ließ sich nicht auspacken: %s" % (r.stderr or "").strip()[-300:])
+        raise TcFehler(tr("Das TextureCraft-AppImage ließ sich nicht auspacken: %s") % (r.stderr or "").strip()[-300:])
     return cli
 
 
@@ -107,7 +107,7 @@ class TextureCraft:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 text=True, encoding="utf-8", bufsize=1, cwd=arbeitsordner, **kw)
         except OSError as e:
-            raise TcFehler("TextureCraft ließ sich nicht starten: %s" % e)
+            raise TcFehler(tr("TextureCraft ließ sich nicht starten: %s") % e)
         self.n = 0
         self.raw("ping")
 
@@ -120,11 +120,11 @@ class TextureCraft:
             self.p.stdin.write(json.dumps({"id": self.n, "method": methode, "params": params}) + "\n")
             self.p.stdin.flush()
         except OSError:
-            raise TcFehler("TextureCraft wurde unerwartet beendet")
+            raise TcFehler(tr("TextureCraft wurde unerwartet beendet"))
         while True:
             zeile = self.p.stdout.readline()
             if not zeile:
-                raise TcFehler("TextureCraft wurde unerwartet beendet (bei %s)" % methode)
+                raise TcFehler(tr("TextureCraft wurde unerwartet beendet (bei %s)") % methode)
             try:
                 r = json.loads(zeile)
             except ValueError:

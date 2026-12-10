@@ -65,11 +65,16 @@ jobs:
           ls -lh dist/spp-zu-tcraft-linux
           QT_QPA_PLATFORM=offscreen ./dist/spp-zu-tcraft-linux --pruefen
           QT_QPA_PLATFORM=offscreen ./dist/spp-zu-tcraft-linux --fenster-probe
+      # Prüfsumme für das Selbst-Update im Programm (ohne sie aktualisiert es nicht)
+      - name: Prüfsumme
+        run: cd dist && sha256sum spp-zu-tcraft-linux > spp-zu-tcraft-linux.sha256 && cat spp-zu-tcraft-linux.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           retention-days: 7
-          path: dist/spp-zu-tcraft-linux
+          path: |
+            dist/spp-zu-tcraft-linux
+            dist/spp-zu-tcraft-linux.sha256
 
   windows:
     needs: tests

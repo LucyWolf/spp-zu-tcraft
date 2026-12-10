@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.2
+
+**Zahnrad mit Update-Suche.** Bisher ließ sich eine neue Version nur über den Installer holen. Das Zahnrad ⚙ sucht jetzt bei GitHub, lädt das Update, prüft die SHA-256-Prüfsumme und startet das Programm neu – unter Linux ersetzt es sich selbst, unter Windows läuft das Setup still. Ohne passende Prüfsumme wird nichts eingespielt; dafür hängt am Release jetzt auch eine Prüfsumme für das Linux-Programm.
+*The ⚙ gear button checks for updates, verifies the SHA-256 checksum and installs them.*
+
+**Durchgehend Englisch.** Die Oberfläche richtete sich nach der Systemsprache, und Fehlermeldungen des Dateilesers standen immer auf Deutsch. Jetzt ist alles Englisch – Fenster, Bericht, Fehlermeldungen, Ebenennamen und Kommandozeile. Deutsch lässt sich im Zahnrad wählen.
+*Everything is English now, including errors, report, layer names and command line; German can be chosen in the gear menu.*
+
 ## 1.0.1
 
 **Neuere Painter-Dateien ließen sich nicht öffnen.** Neuere Painter-Versionen speichern den Ebenenaufbau anders (Dokument-Version 1): Klassen werden einmal mit ihrem Feldplan beschrieben und danach nur noch über ihre Nummer angesprochen, Typen und Längen sind 4 Byte groß. Das Tool kannte nur die ältere Form und brach mit „unpack_from requires a buffer …“ ab. Jetzt werden beide gelesen; der Aufbau folgt den Notizen von SubCraft.

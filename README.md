@@ -20,6 +20,8 @@ Drop in the `.spp`, press **Convert**, save the `.tcraft`, done. No Substance Pa
 Linux: download the `.desktop` file and double-click it (the file manager asks once whether it may run it).
 Windows: SmartScreen warns about unsigned programs – “More info → Run anyway”.
 
+**Updates and language:** the ⚙ gear button checks for updates and installs them (the program downloads the new version, checks its checksum and restarts). The language is English; German can be chosen there too.
+
 **TextureCraft must be installed.** The tool uses TextureCraft's own command line to build the project, so the result is always a file your TextureCraft version can open. It finds TextureCraft by itself (AppImage in `~/Applications`, `~/Downloads` and similar, system packages, Windows install folders); otherwise choose it once with **Choose …**.
 
 ## How it works
@@ -83,6 +85,8 @@ Du wechselst von Substance 3D Painter zu [TextureCraft](https://github.com/story
 
 Linux: `.desktop`-Datei herunterladen und doppelklicken (der Dateimanager fragt einmal, ob er sie ausführen darf).
 Windows: SmartScreen warnt bei unsignierten Programmen – „Weitere Informationen → Trotzdem ausführen“.
+
+**Updates und Sprache:** Das Zahnrad ⚙ sucht nach Updates und spielt sie ein (das Programm lädt die neue Version, prüft ihre Prüfsumme und startet neu). Die Sprache ist Englisch; Deutsch lässt sich dort umstellen.
 
 **TextureCraft muss installiert sein.** Das Tool baut das Projekt über TextureCraft's eigene Kommandozeile, deshalb kann deine TextureCraft-Version das Ergebnis immer öffnen. TextureCraft wird selbst gefunden (AppImage in `~/Applications`, `~/Downloads` und ähnlichen Ordnern, Systempakete, Windows-Programmordner); sonst einmal über **Auswählen …** angeben.
 

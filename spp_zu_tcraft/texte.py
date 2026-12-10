@@ -1,5 +1,4 @@
-"""Zweisprachig: Deutsch im Code, Englisch für alle anderen Systemsprachen."""
-import locale
+"""Zweisprachig: Deutsch im Code, Englisch als Standard (im Zahnrad umschaltbar)."""
 import os
 
 _EN = {
@@ -65,6 +64,36 @@ _EN = {
     "Relief aus Substance": "Relief from Substance",
     "Fertig aus Substance": "Finished from Substance",
     # Fehler
+    "Bildformat %s wird noch nicht unterstützt": "Image format %s is not supported yet",
+    "Das TextureCraft-AppImage ließ sich nicht auspacken: %s": "The TextureCraft AppImage could not be unpacked: %s",
+    "TextureCraft ließ sich nicht starten: %s": "TextureCraft could not be started: %s",
+    "TextureCraft wurde unerwartet beendet": "TextureCraft quit unexpectedly",
+    "TextureCraft wurde unerwartet beendet (bei %s)": "TextureCraft quit unexpectedly (during %s)",
+    "Die Projektdatei ist beschädigt oder unvollständig (%s)": "The project file is damaged or incomplete (%s)",
+    "Kein Modell in der Datei": "No mesh in the file",
+    "Mischmodus %s: %s": "Blend mode %s: %s",
+    "auch das fertige Bild ging nicht: %s": "the finished image failed too: %s",
+    # Zahnrad
+    "Einstellungen": "Settings",
+    "Sprache:": "Language:",
+    "Die Sprache gilt ab sofort.": "The language applies right away.",
+    "Nach Updates suchen": "Check for updates",
+    "Suche …": "Checking …",
+    "Version %s ist die neueste.": "Version %s is the latest.",
+    "Version %s ist da (du hast %s).": "Version %s is available (you have %s).",
+    "Update installieren": "Install update",
+    "Herunterladen …": "Downloading …",
+    "Update prüfen …": "Verifying update …",
+    "Fertig – das Programm startet neu.": "Done – the program restarts.",
+    "Keine Verbindung zu GitHub: %s": "Cannot reach GitHub: %s",
+    "Update fehlgeschlagen: %s": "Update failed: %s",
+    "Prüfsumme stimmt nicht – das Update wurde verworfen.": "Checksum does not match – the update was discarded.",
+    "Für diese Version gibt es keine Prüfsumme, deshalb wird nicht automatisch aktualisiert.":
+        "There is no checksum for this version, so it is not updated automatically.",
+    "Download-Seite öffnen": "Open download page",
+    "Während des Umwandelns geht das nicht.": "Not possible while converting.",
+    "Schließen": "Close",
+    "Installierte Version: %s": "Installed version: %s",
     "Diese Painter-Version wird noch nicht unterstützt (Dokument-Version %d)":
         "This Painter version is not supported yet (document version %d)",
     "TextureCraft wurde nicht gefunden. Bitte das TextureCraft-Programm (oder AppImage) einmal von Hand auswählen.":
@@ -74,23 +103,13 @@ _EN = {
 }
 
 
-def _englisch():
-    if os.environ.get("SPP_ZU_TCRAFT_SPRACHE"):
-        return os.environ["SPP_ZU_TCRAFT_SPRACHE"].lower().startswith("en")
-    for v in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
-        if os.environ.get(v):
-            return not os.environ[v].lower().startswith("de")
-    try:
-        sprache = locale.getlocale()[0] or ""
-        if not sprache and os.name == "nt":
-            import ctypes
-            sprache = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "")
-        return not sprache.lower().startswith("de")
-    except Exception:
-        return True
+ENGLISCH = os.environ.get("SPP_ZU_TCRAFT_SPRACHE", "en").lower() != "de"
 
 
-ENGLISCH = _englisch()
+def setzen(sprache):
+    """Sprache wählen: "en" (Standard) oder "de"."""
+    global ENGLISCH
+    ENGLISCH = (sprache or "en").lower() != "de"
 
 
 def tr(text):

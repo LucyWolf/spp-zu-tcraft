@@ -3,3 +3,4 @@ numpy>=1.26
 h5py>=3.10
 lz4>=4.3
 pillow>=10
+certifi>=2024.2
