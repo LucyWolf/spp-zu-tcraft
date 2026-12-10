@@ -35,7 +35,7 @@ def test_dokument():
     # Endpositionen hängen von der Lage ab: erst die Länge ermitteln, dann richtig bauen
     felder = [("label", (0x10, _text("Ebene 1"))), ("enabled", (0x0a, b"\x01")),
               ("color", (0x03, struct.pack("<3f", 0.25, 0.5, 1.0))), ("leer", (0x12, b"\xff"))]
-    d = b"X" * 12 + _objekt("DataLayerColor", felder, start)
+    d = b"\xdd\x2f\x7c\x1b" + b"\0" * 8 + _objekt("DataLayerColor", felder, start)
     o = spp.dokument_lesen(d)
     assert o["__class"] == "DataLayerColor"
     assert o["label"] == "Ebene 1" and o["enabled"] is True
@@ -50,6 +50,35 @@ def test_dokument():
         pass
     else:
         raise AssertionError("falsche Endposition nicht erkannt")
+
+
+def test_dokument_v1():
+    """Version 1: Klasse einmal mit Feldplan, danach nur ihre Nummer; Kennung 0 = leeres Objekt."""
+    u = lambda v: struct.pack("<I", v)  # noqa: E731
+    klasse_ebene = u(0xFFFFFFFF) + _text("DataLayerColor") + u(4) + \
+        _text("label") + u(16) + _text("enabled") + u(10) + _text("color") + u(3) + _text("kind") + u(19)
+    kind = u(7) + u(0) + _text("Kind") + b"\x00" + struct.pack("<3f", 0, 0, 0) + u(0)  # Klasse 0 wiederverwendet
+    wurzel = u(5) + klasse_ebene + _text("Oben") + b"\x01" + struct.pack("<3f", 0.25, 0.5, 1.0) + \
+        u(2) + kind + u(0)  # zwei Einträge, der zweite leer
+    d = b"\xdd\x2f\x7c\x1b" + u(1) + u(0) * 3 + wurzel
+    o = spp.dokument_lesen(d)
+    assert o["__class"] == "DataLayerColor" and o["label"] == "Oben" and o["enabled"] is True
+    assert o["color"] == (0.25, 0.5, 1.0)
+    assert len(o["kind"]) == 1 and o["kind"][0]["label"] == "Kind" and o["kind"][0]["enabled"] is False
+    try:
+        spp.dokument_lesen(d + b"\0")
+    except spp.SppFehler:
+        pass
+    else:
+        raise AssertionError("überzählige Bytes nicht erkannt")
+
+
+def test_kanal_aus():
+    it = {"__class": "DataLayerColor", "label": "Daten", "enabled": True, "maskActions": None,
+          "actions": {"items": [{"__class": "DataActionFur"}]},
+          "perChannelBlending": [{"__class": "DataBlending", "blendingMode": 0, "channelTypes": 1 | 128, "opacity": 1.0}]}
+    n = zl.knoten(it)
+    assert not n["fremd"] and not n["hinweise"] and not n["mix"]
 
 
 # ------------------------------------------------ Qt-Kopf

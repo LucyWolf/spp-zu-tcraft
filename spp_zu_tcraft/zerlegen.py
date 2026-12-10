@@ -11,7 +11,9 @@ import numpy as np
 from .spp import KANAL
 from .texte import tr
 
-MISCHMODUS = {2: "Normal", 4: "Multiply", 11: "Overlay"}
+# Painter-Mischmodi: 0 = Kanal aus, 1 = Ersetzen (bei voller Deckkraft wie Normal), 2 = Normal, ...
+AUS = 0
+MISCHMODUS = {1: "Normal", 2: "Normal", 4: "Multiply", 11: "Overlay"}
 TOLERANZ = 0.02
 
 
@@ -92,9 +94,15 @@ def knoten(it):
         n["art"] = "fuellung"
         n["q"] = _quellen(it)
         n["mix"] = _mischung(it)
+        hatte = bool(n["mix"])
+        for ch, (mode, op, roh) in list(n["mix"].items()):
+            if roh == AUS:  # Kanal in Painter ausgeschaltet
+                n["q"].pop(ch, None)
+                del n["mix"][ch]
+        alles_aus = hatte and not n["mix"]  # wirkt auf keinen Kanal (z. B. reine Datenebene eines Smart Materials)
         acts = [a.get("__class") for a in ((it.get("actions") or {}).get("items") or []) if a]
-        n["fremd"] = any(a != "DataActionFill" for a in acts) or any(v[0] == "p" for v in n["q"].values())
-        if any(a != "DataActionFill" for a in acts):
+        n["fremd"] = not alles_aus and (any(a != "DataActionFill" for a in acts) or any(v[0] == "p" for v in n["q"].values()))
+        if n["fremd"] and any(a != "DataActionFill" for a in acts):
             n["hinweise"].append(tr("enthält Pinselstriche oder Effekte, die nicht übertragen werden"))
         fremd = {}
         for ch, (k, v) in n["q"].items():

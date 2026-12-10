@@ -88,10 +88,89 @@ class _Dok:
         raise SppFehler("document.bin: unbekannter Typ %#x bei %d" % (t, self.o))
 
 
+class _DokV1(_Dok):
+    """Version 1 (neuere Painter-Fassungen): Klassen werden einmal mit ihrem Feldplan beschrieben
+    (Name, Anzahl, je Feld Name und Typ) und danach nur über ihre Nummer angesprochen. Jedes Objekt
+    beginnt mit einer Kennung (0 = leer). Typen und Längen sind durchgehend 4 Byte groß.
+    Aufbau nach den Notizen von SubCraft (MIT)."""
+
+    _V1 = {1: ("<f", 4), 2: ("<2f", 8), 3: ("<3f", 12), 4: ("<4f", 16), 5: ("<i", 4), 6: ("<2i", 8),
+           9: ("<i", 4), 10: ("<?", 1), 11: ("<I", 4), 12: ("<Q", 8), 13: ("<9f", 36), 14: ("<16f", 64),
+           15: ("<2I", 8), 21: ("<Q", 8)}
+
+    def __init__(self, d):
+        super().__init__(d)
+        self.klassen = []
+
+    def klasse(self):
+        w = self.u32()
+        if w != 0xFFFFFFFF:
+            if w >= len(self.klassen):
+                raise SppFehler("document.bin: unbekannte Klasse %d bei %d" % (w, self.o))
+            return self.klassen[w]
+        name = self.text()
+        n = self.u32()
+        if n > 512:
+            raise SppFehler("document.bin: Klasse %s mit %d Feldern bei %d" % (name, n, self.o))
+        felder = [(self.text(), self.u32()) for _ in range(n)]
+        self.klassen.append((name, felder))
+        return self.klassen[-1]
+
+    def felder(self, k):
+        name, felder = k
+        obj = {"__class": name}
+        for fn, ft in felder:
+            obj[fn] = self.wert(ft)
+        return obj
+
+    def objekt(self):
+        kennung = self.u32()
+        if kennung == 0:
+            return None
+        return self.felder(self.klasse())
+
+    def wert(self, t):
+        if t in self._V1:
+            f, n = self._V1[t]
+            v = struct.unpack_from(f, self.d, self.o)
+            self.o += n
+            return v[0] if len(v) == 1 else v
+        if t == 16:
+            return self.text()
+        if t in (18, 20):
+            return self.objekt()
+        if t == 19:
+            n = self.u32()
+            if n > len(self.d):
+                raise SppFehler("document.bin: Liste mit %d Einträgen bei %d" % (n, self.o))
+            return [o for o in (self.objekt() for _ in range(n)) if o is not None]
+        if t == 17:
+            n = self.u32()
+            if n == 0:
+                return []
+            if n > len(self.d):
+                raise SppFehler("document.bin: Liste mit %d Einträgen bei %d" % (n, self.o))
+            k = self.klasse()
+            return [self.felder(k) for _ in range(n)]
+        raise SppFehler("document.bin: unbekannter Typ %d bei %d" % (t, self.o))
+
+
 def dokument_lesen(d: bytes) -> dict:
-    p = _Dok(d)
-    p.o = 12
-    return p.wert(p.u8())
+    if len(d) < 20 or d[:4] != b"\xdd\x2f\x7c\x1b":
+        raise SppFehler("document.bin: unbekanntes Format")
+    version = struct.unpack_from("<I", d, 4)[0]
+    if version == 0:
+        p = _Dok(d)
+        p.o = 12
+        return p.wert(p.u8())
+    if version == 1:
+        p = _DokV1(d)
+        p.o = 20
+        wurzel = p.objekt()
+        if p.o != len(d):
+            raise SppFehler("document.bin: endet bei %d statt %d" % (p.o, len(d)))
+        return wurzel
+    raise SppFehler(tr("Diese Painter-Version wird noch nicht unterstützt (Dokument-Version %d)") % version)
 
 
 # ---------------------------------------------------------------- Qt-Kopf (Cache, Bilder)

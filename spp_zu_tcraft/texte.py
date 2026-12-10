@@ -65,6 +65,8 @@ _EN = {
     "Relief aus Substance": "Relief from Substance",
     "Fertig aus Substance": "Finished from Substance",
     # Fehler
+    "Diese Painter-Version wird noch nicht unterstützt (Dokument-Version %d)":
+        "This Painter version is not supported yet (document version %d)",
     "TextureCraft wurde nicht gefunden. Bitte das TextureCraft-Programm (oder AppImage) einmal von Hand auswählen.":
         "TextureCraft was not found. Please choose the TextureCraft program (or AppImage) once by hand.",
     "Das ist keine lesbare .spp-Datei (%s)": "This is not a readable .spp file (%s)",

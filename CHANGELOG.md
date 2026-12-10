@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+**Neuere Painter-Dateien ließen sich nicht öffnen.** Neuere Painter-Versionen speichern den Ebenenaufbau anders (Dokument-Version 1): Klassen werden einmal mit ihrem Feldplan beschrieben und danach nur noch über ihre Nummer angesprochen, Typen und Längen sind 4 Byte groß. Das Tool kannte nur die ältere Form und brach mit „unpack_from requires a buffer …“ ab. Jetzt werden beide gelesen; der Aufbau folgt den Notizen von SubCraft.
+*Projects saved by newer Painter versions (document version 1) failed with “unpack_from requires a buffer …”; both formats are read now.*
+
+**Ausgeschaltete Kanäle.** Steht ein Kanal einer Ebene in Painter auf „Aus“ (Mischmodus 0, z. B. die Datenebene eines Fell-Smart-Materials), wird er auch in TextureCraft nicht gesetzt und nicht als „nicht übertragbar“ gemeldet.
+*Channels switched off in Painter stay off and are no longer reported as unsupported.*
+
 ## 1.0.0
 
 Erste Fassung / first release.
