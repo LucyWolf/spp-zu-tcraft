@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+
+**Projekte mit UV-Kacheln (UDIM) kamen falsch an.** Bei mehreren Kacheln (1001, 1002 …) speichert Painter je Kachel ein eigenes fertiges Ergebnis. Das Tool las davon nur eines und legte es auf jede Kachel, deshalb blieben die übrigen schwarz oder zeigten die falsche Textur. Jetzt wird jede Kachel ihrem Ergebnis zugeordnet – über den Schlüssel, unter dem Painter sie ablegt (`hash_combine(u, v)`) – und Masken, Rest- und Relief-Ebene werden als ein Bild über alle Kacheln gelegt. Der Bericht nennt die Kacheln eines Sets.
+*Projects with UV tiles (UDIM) now convert per tile instead of repeating one tile's result everywhere.*
+
 ## 1.0.2
 
 **Zahnrad mit Update-Suche.** Bisher ließ sich eine neue Version nur über den Installer holen. Das Zahnrad ⚙ sucht jetzt bei GitHub, lädt das Update, prüft die SHA-256-Prüfsumme und startet das Programm neu – unter Linux ersetzt es sich selbst, unter Windows läuft das Setup still. Ohne passende Prüfsumme wird nichts eingespielt; dafür hängt am Release jetzt auch eine Prüfsumme für das Linux-Programm.

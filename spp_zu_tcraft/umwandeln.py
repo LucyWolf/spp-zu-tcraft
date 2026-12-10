@@ -89,14 +89,40 @@ def _f16(a, n):
     return np.frombuffer(np.ascontiguousarray(a).tobytes(), np.float16).reshape(a.shape[0], a.shape[1], n).astype(np.float32)
 
 
-def _abdeckung(meshes, mat_index, R):
+@dataclass
+class Raster:
+    """Die UV-Kacheln eines Texture Sets. Mehrere Kacheln (UDIM) liegen nebeneinander in einem großen Bild:
+    Kachel (u, v) in Spalte u, Reihe nv-1-v (oben die höchste Reihe), jede R×R groß."""
+    kacheln: list
+    R: int
+
+    @property
+    def nu(self):
+        return max(u for u, _ in self.kacheln) + 1
+
+    @property
+    def nv(self):
+        return max(v for _, v in self.kacheln) + 1
+
+    @property
+    def gekachelt(self):
+        return self.nu * self.nv > 1
+
+    def feld(self, u, v):
+        R = self.R
+        y = (self.nv - 1 - v) * R
+        return slice(y, y + R), slice(u * R, u * R + R)
+
+
+def _abdeckung(meshes, mat_index, raster):
     """Wo das Modell im UV-Raum liegt (nur dort wird verglichen)."""
-    img = Image.new("L", (R, R), 0)
+    R = raster.R
+    img = Image.new("L", (raster.nu * R, raster.nv * R), 0)
     d = ImageDraw.Draw(img)
     for m in meshes:
         if m.material != mat_index:
             continue
-        uv = np.c_[m.UV[:, 0] * R, (1 - m.UV[:, 1]) * R]
+        uv = np.c_[m.UV[:, 0] * R, (raster.nv - m.UV[:, 1]) * R]
         for a, b, c in m.F:
             d.polygon([tuple(uv[a]), tuple(uv[b]), tuple(uv[c])], fill=255)
     return np.asarray(img) > 0
@@ -144,6 +170,12 @@ class Umwandler:
                 name = self._png("%s_%d_grau.png" % (stamm, len(self.bilder)), grau, "L")
         self.bilder[schluessel] = name
         return name
+
+    def _ueber_kacheln(self, **wo):
+        """Eine Füllung oder Maske, deren Bild alle Kacheln nebeneinander enthält, über die Kacheln spannen."""
+        r = self.ras
+        if r.gekachelt:
+            self.tc("layer.fill.projection", projection="uv", tiling=[1.0 / r.nu, 1.0 / r.nv], wrap="none", **wo)
 
     # ------------------------------------------------------------ Ablauf
 
@@ -212,9 +244,29 @@ class Umwandler:
 
     # ------------------------------------------------------------ ein Texture Set
 
-    def _ergebnis(self, mat):
-        """Painters fertige Kanäle auf R×R: Farbe sRGB (R,R,3) uint8, Rauheit/Metall (R,R) uint8, Höhe float, Normal (R,R,3) 0..1."""
-        e = self.spp.ergebnis(mat)
+    def _ergebnis(self, mat, raster):
+        """Painters fertige Kanäle über alle Kacheln: Farbe sRGB (H,W,3) uint8, Rauheit/Metall (H,W) uint8,
+        Höhe float, Normal (H,W,3) 0..1. Ohne UDIM ist H = W = R."""
+        je = {k: self._ergebnis_kachel(e) for k, e in self.spp.ergebnis(mat).items() if k in raster.kacheln}
+        self.fehlende_kacheln = [1001 + u + 10 * v for u, v in raster.kacheln if (u, v) not in je]
+        R = raster.R
+        H, W = raster.nv * R, raster.nu * R
+        leer = {"baseColor": ((3,), np.uint8, 0), "roughness": ((), np.uint8, 0), "metallic": ((), np.uint8, 0),
+                "height": ((), np.float32, 0.0), "normal": ((3,), np.float32, 0.0)}
+        out = {}
+        for ch, (zusatz, typ, null) in leer.items():
+            if not any(ch in e for e in je.values()):
+                continue
+            a = np.full((H, W) + zusatz, null, typ)
+            if ch == "normal":
+                a[...] = (0.5, 0.5, 1.0)
+            for (u, v), e in je.items():
+                if ch in e:
+                    a[raster.feld(u, v)] = e[ch]
+            out[ch] = a
+        return out
+
+    def _ergebnis_kachel(self, e):
         R = self.R
         out = {}
         if "baseColor" in e:
@@ -237,13 +289,21 @@ class Umwandler:
         tc("textureSet.select", ts=ts)
         vorher = [l["id"] for l in tc.raw("session.inspect")["layers"]]
         self.aktuell = mat
-        E = self._ergebnis(mat)
+        self.raster = getattr(self, "raster", {})
+        self.raster[ts] = raster = Raster(self.spp.kacheln(mat), R)
+        self.ras = raster
+        E = self._ergebnis(mat, raster)
         mat_index = self.spp.mesh_materialnamen.index(mat.mesh_name)
         self.abdeckung = getattr(self, "abdeckung_cache", {})
-        self.abdeckung[ts] = _abdeckung(self.spp.meshes, mat_index, R)
+        self.abdeckung[ts] = _abdeckung(self.spp.meshes, mat_index, raster)
         self.abdeckung_cache = self.abdeckung
         self.ergebnisse = getattr(self, "ergebnisse", {})
         self.ergebnisse[ts] = E
+        if raster.gekachelt:
+            sb.hinweise.append(tr("UV-Kacheln: %s") % ", ".join(str(1001 + u + 10 * v) for u, v in raster.kacheln))
+        if self.fehlende_kacheln:
+            sb.hinweise.append(tr("Für Kachel %s hat Painter kein fertiges Ergebnis gespeichert")
+                               % ", ".join(map(str, self.fehlende_kacheln)))
         nodes = [zl.knoten(it) for it in mat.stapel]
         angelegt = []
         try:
@@ -315,6 +375,7 @@ class Umwandler:
                 n["platzbild"] = True
                 continue
             a = _groesse(a, R, Image.BILINEAR)
+            a = np.tile(a, (self.ras.nv, self.ras.nu, 1))
             n["_alpha"] = (a[..., 3] > 127) & cov
             n["_gleich"] = (np.linalg.norm(F - zl.lin(a[..., :3].astype(np.float32) / 255.0), axis=-1) < 0.03) & n["_alpha"]
             if not n["hatMaske"] and n["_gleich"].sum() < 0.5 * max(n["_alpha"].sum(), 1):
@@ -378,12 +439,14 @@ class Umwandler:
             if n["hoehe"] is not None:
                 h16 = np.clip((n["hoehe"] + 0.5) * 65535 + 0.5, 0, 65535)
                 tc("layer.fill.set", layer=lid, channel="height", image=self._png("relief_hoehe_%d.png" % lid, h16, "I;16"))
+                self._ueber_kacheln(layer=lid)
             else:
                 tc("layer.fill.set", layer=lid, channel="height", enabled=False)
             if n["normal"] is not None:
                 nb = (np.clip(n["normal"], 0, 1) * 255 + 0.5).astype(np.uint8)
                 tc("layer.fill.set", layer=lid, channel="normal", image=self._png("relief_normal_%d.png" % lid, nb, "RGB"),
                    normalFormat="openGl")
+                self._ueber_kacheln(layer=lid)
             else:
                 tc("layer.fill.set", layer=lid, channel="normal", enabled=False)
         else:
@@ -403,6 +466,7 @@ class Umwandler:
                     if ch == "baseColor" and n.get("platziert") is not None:
                         tc("layer.fill.set", layer=lid, channel=ch,
                            image=self._png("platziert_%d.png" % lid, n["platziert"], "RGB"))
+                        self._ueber_kacheln(layer=lid)
                         continue
                     if src and src[0] == "b":
                         name = self._painter_bild(src[1], ch)
@@ -430,7 +494,8 @@ class Umwandler:
         m = n.get("maskenbild")
         if m is not None and m.max() > 0:
             nm = self._png("maske_%d.png" % lid, (np.clip(m, 0, 1) * 255 + 0.5).astype(np.uint8), "L")
-            tc("mask.add.bitmap", layer=lid, image=nm)
+            e = tc("mask.add.bitmap", layer=lid, image=nm)["effect"]
+            self._ueber_kacheln(effect=e)
         elif n["hatMaske"]:
             tc("mask.add.black", layer=lid)
         if not n["sichtbar"]:
@@ -457,10 +522,12 @@ class Umwandler:
                 tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), E[ch], "L"))
             else:
                 tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
+        self._ueber_kacheln(layer=lid)
         if top is not None and top != lid:
             tc("layer.move", layer=lid, above=top)
         if maske is not None:
-            tc("mask.add.bitmap", layer=lid, image=self._png("rest_maske_%d.png" % lid, maske.astype(np.uint8) * 255, "L"))
+            e = tc("mask.add.bitmap", layer=lid, image=self._png("rest_maske_%d.png" % lid, maske.astype(np.uint8) * 255, "L"))["effect"]
+            self._ueber_kacheln(effect=e)
         for a in vorher:
             try:
                 tc("layer.remove", layer=a)
@@ -477,15 +544,22 @@ class Umwandler:
         dateien = tc.raw("textures.export", dir=ordner, ts=ts, format="png")["files"]
         E = self.ergebnisse[ts]
         cov = self.abdeckung[ts]
-        R = self.R
+        r = self.raster[ts]
+        R = r.R
 
         def lade(teil, modus):
-            f = next((d for d in dateien if d.endswith("_%s.png" % teil)), None)
-            if f is None:
-                return None
-            a = np.asarray(Image.open(os.path.join(self.ordner, f)).convert(modus))
-            return _groesse(a, R)
-        abw = np.zeros((R, R), bool)
+            out = None
+            for u, v in r.kacheln:
+                endung = ("_%s.%d.png" % (teil, 1001 + u + 10 * v)) if r.gekachelt else ("_%s.png" % teil)
+                f = next((d for d in dateien if d.endswith(endung)), None)
+                if f is None:
+                    continue
+                a = _groesse(np.asarray(Image.open(os.path.join(self.ordner, f)).convert(modus)), R)
+                if out is None:
+                    out = np.zeros((r.nv * R, r.nu * R) + a.shape[2:], a.dtype)
+                out[r.feld(u, v)] = a
+            return out
+        abw = np.zeros(cov.shape, bool)
         farbe = lade("baseColor", "RGB")
         fa = 1.0
         if farbe is not None and "baseColor" in E:
@@ -506,6 +580,7 @@ class Umwandler:
         return abw, fa, gesamt, ra
 
     def _rest_ebene(self, mat, ts, sb):
+        self.ras = self.raster[ts]
         abw, fa, gesamt, ra = self._vergleich(mat, ts)
         sb.farbe, sb.rauheit = fa, ra
         if not abw.any():

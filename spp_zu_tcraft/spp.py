@@ -23,6 +23,24 @@ from .texte import tr
 KANAL = {1: "baseColor", 2: "height", 128: "roughness", 8192: "metallic", 4194304: "normal"}
 
 
+def _kombinieren(h, k):
+    """boost::hash_combine (64 Bit, Murmur-Variante)."""
+    m, w = 0xc6a4a7935bd1e995, (1 << 64) - 1
+    k = (k * m) & w
+    k ^= k >> 47
+    k = (k * m) & w
+    h ^= k
+    h = (h * m) & w
+    return (h + 0xe6546b64) & w
+
+
+def kachel_schluessel(u, v):
+    """Unter welchem Namen Painter die fertigen Texturen einer UV-Kachel im texture-cache ablegt.
+    Belegt für Kacheln mit v = 0: hash_combine(u, v) (1001 = 3864292196, 1002 = 14313749770897085689).
+    Ob höhere Reihen genauso oder über die Kachelnummer laufen, ist nicht belegt: beides wird versucht."""
+    return [_kombinieren(u, v), _kombinieren(u + 10 * v, 0)]
+
+
 class SppFehler(Exception):
     pass
 
@@ -377,16 +395,37 @@ class SppDatei:
                 uid=uid, aufloesung=2 ** int(res[0]),
                 stapel=m["stacks"][0]["stack"]["items"], roh=m))
 
+    def kacheln(self, mat: Material) -> list:
+        """Die UV-Kacheln (u, v) des Materials: mehrere nur bei UDIM-Projekten, sonst [(0, 0)]."""
+        r = mat.roh
+        if r.get("useUVTiles") and r.get("uvTiles"):
+            k = sorted({tuple(int(x) for x in t["indices"]) for t in r["uvTiles"]
+                        if t.get("active", True) and t.get("indices") is not None}, key=lambda k: (k[1], k[0]))
+            k = [x for x in k if 0 <= x[0] < 10 and x[1] >= 0]  # nur was als UDIM (1001 …) geht
+            if k:
+                return k
+        return [(0, 0)]
+
     def ergebnis(self, mat: Material) -> dict:
-        """Painters fertige Texturen dieses Materials, je Kanal (uint8, Zeilen oben->unten)."""
+        """Painters fertige Texturen dieses Materials: {(u, v): {Kanal: Bild}} (uint8, Zeilen oben->unten)."""
         g = self.h.get("texture-cache/%d" % mat.uid)
         if g is None:
             return {}
-        g = g[list(g)[0]]
+        vorhanden = {int(k): k for k in g}
+        kacheln = self.kacheln(mat)
+        if len(kacheln) == 1 and len(vorhanden) == 1:
+            zuordnung = {kacheln[0]: next(iter(vorhanden.values()))}
+        else:
+            zuordnung = {}
+            for k in kacheln:
+                for schluessel in kachel_schluessel(*k):
+                    if schluessel in vorhanden and vorhanden[schluessel] not in zuordnung.values():
+                        zuordnung[k] = vorhanden[schluessel]
+                        break
         out = {}
-        for bit, ch in KANAL.items():
-            if str(bit) in g:
-                out[ch] = _cache_textur(bytes(g[str(bit)][()]))
+        for k, name in zuordnung.items():
+            kg = g[name]
+            out[k] = {ch: _cache_textur(bytes(kg[str(bit)][()])) for bit, ch in KANAL.items() if str(bit) in kg}
         return out
 
     def bild(self, url: str) -> np.ndarray | None:

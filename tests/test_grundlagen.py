@@ -161,6 +161,29 @@ def test_knoten():
     assert n["fremd"] and n["hatMaske"]
 
 
+# ------------------------------------------------ UV-Kacheln
+
+def test_kachel_schluessel():
+    # so in echten Painter-Dateien: 1001 und 1002
+    assert spp.kachel_schluessel(0, 0)[0] == 3864292196
+    assert spp.kachel_schluessel(1, 0)[0] == 14313749770897085689
+
+
+def test_raster():
+    from spp_zu_tcraft.umwandeln import Raster, _abdeckung
+    r = Raster([(0, 0), (1, 0), (0, 1)], 4)
+    assert (r.nu, r.nv) == (2, 2) and r.gekachelt
+    assert r.feld(0, 0) == (slice(4, 8), slice(0, 4))  # unten links
+    assert r.feld(1, 0) == (slice(4, 8), slice(4, 8))
+    assert r.feld(0, 1) == (slice(0, 4), slice(0, 4))  # oben links
+    # ein Dreieck in Kachel 1002 landet im rechten unteren Feld
+    m = spp.Mesh("T", 0, np.zeros((3, 3), np.float32), None,
+                 np.array([[1.1, 0.1], [1.9, 0.1], [1.9, 0.9]], np.float32), np.array([[0, 1, 2]]))
+    cov = _abdeckung([m], 0, r)
+    assert cov.shape == (8, 8) and cov[r.feld(1, 0)].any() and not cov[r.feld(0, 0)].any()
+    assert not Raster([(0, 0)], 4).gekachelt
+
+
 # ------------------------------------------------ Modell
 
 def test_obj():
