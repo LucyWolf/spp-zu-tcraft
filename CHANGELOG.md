@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.4
+
+**Leere Stellen kamen schwarz an.** Wo in Painter keine Ebene eine Farbe setzt, ist Painters gespeichertes Farbbild durchsichtig (Alpha 0), und Painter zeigt dort sein helles Standardmaterial. Das Tool las nur die Farbe darunter – Schwarz – und baute dafür schwarze Masken oder legte die Stellen in die Rest-Ebene. Jetzt bleiben diese Stellen leer, TextureCraft zeigt dort wie Painter sein Standardmaterial. Bei einem Testprojekt sank der Anteil der Rest-Ebene dadurch von 95 % auf 5 %.
+*Areas where no Painter layer sets a colour no longer turn black; they stay empty, as in Painter.*
+
+**Texture Sets in Painters Reihenfolge.** TextureCraft legte die Texture Sets in der Reihenfolge der Modellteile an, Painter listet sie nach Namen sortiert. Die Modellteile werden jetzt so geschrieben, dass die Liste in TextureCraft gleich aussieht.
+*Texture sets appear in the same (name) order as in Painter.*
+
 ## 1.0.3
 
 **Projekte mit UV-Kacheln (UDIM) kamen falsch an.** Bei mehreren Kacheln (1001, 1002 …) speichert Painter je Kachel ein eigenes fertiges Ergebnis. Das Tool las davon nur eines und legte es auf jede Kachel, deshalb blieben die übrigen schwarz oder zeigten die falsche Textur. Jetzt wird jede Kachel ihrem Ergebnis zugeordnet – über den Schlüssel, unter dem Painter sie ablegt (`hash_combine(u, v)`) – und Masken, Rest- und Relief-Ebene werden als ein Bild über alle Kacheln gelegt. Der Bericht nennt die Kacheln eines Sets.

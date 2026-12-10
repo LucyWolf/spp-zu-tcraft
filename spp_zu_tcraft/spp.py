@@ -438,8 +438,13 @@ class SppDatei:
         return None
 
 
-def obj_schreiben(meshes, materialnamen, pfad):
-    """Das Modell als OBJ, je Material eine Gruppe (TextureCraft macht daraus die Texture Sets)."""
+def obj_schreiben(meshes, materialnamen, pfad, reihenfolge=None):
+    """Das Modell als OBJ, je Material eine Gruppe (TextureCraft macht daraus die Texture Sets).
+    TextureCraft legt die Texture Sets in der Reihenfolge an, in der ihre Materialien zuerst vorkommen;
+    reihenfolge (Materialnummern) bestimmt sie, die übrigen folgen in ihrer alten Reihenfolge."""
+    if reihenfolge is not None:
+        rang = {m: i for i, m in enumerate(reihenfolge)}
+        meshes = sorted(meshes, key=lambda m: rang.get(m.material, len(rang)))  # stabil
     with open(pfad, "w", encoding="utf-8") as f:
         f.write("# aus einer .spp umgewandelt (spp-zu-tcraft)\n")
         basis = 1

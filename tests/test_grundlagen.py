@@ -194,6 +194,13 @@ def test_obj():
         spp.obj_schreiben([m], ["Mein Material"], p)
         t = open(p, encoding="utf-8").read()
     assert "usemtl Mein Material" in t and "f 1/1 2/2 3/3" in t
+    # Reihenfolge: Material 1 zuerst
+    m2 = spp.Mesh("Zwei", 1, m.P, None, m.UV, m.F)
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "m.obj")
+        spp.obj_schreiben([m, m2], ["A", "B"], p, [1, 0])
+        t = open(p, encoding="utf-8").read()
+    assert t.index("usemtl B") < t.index("usemtl A") and "f 4/4 5/5 6/6" in t
 
 
 # ------------------------------------------------ Übersetzung

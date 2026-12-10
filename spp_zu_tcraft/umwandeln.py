@@ -188,7 +188,11 @@ class Umwandler:
             os.makedirs(os.path.join(self.ordner, "bilder"))
             os.makedirs(os.path.join(self.ordner, "pruefung"))
             self.melden(tr("Modell vorbereiten"), 0.02)
-            obj_schreiben(self.spp.meshes, self.spp.mesh_materialnamen, os.path.join(self.ordner, "modell.obj"))
+            # Painter listet die Texture Sets nach Namen sortiert, TextureCraft in Modellreihenfolge
+            namen = self.spp.mesh_materialnamen
+            reihe = [namen.index(m.mesh_name) for m in sorted(self.spp.materialien, key=lambda m: m.name.casefold())
+                     if m.mesh_name in namen]
+            obj_schreiben(self.spp.meshes, namen, os.path.join(self.ordner, "modell.obj"), reihe)
             self.melden(tr("TextureCraft starten"), 0.04)
             self.tc = TextureCraft(finden(self.cli), self.ordner)
             projekt = os.path.splitext(os.path.basename(self.ziel))[0]
@@ -252,7 +256,7 @@ class Umwandler:
         R = raster.R
         H, W = raster.nv * R, raster.nu * R
         leer = {"baseColor": ((3,), np.uint8, 0), "roughness": ((), np.uint8, 0), "metallic": ((), np.uint8, 0),
-                "height": ((), np.float32, 0.0), "normal": ((3,), np.float32, 0.0)}
+                "height": ((), np.float32, 0.0), "normal": ((3,), np.float32, 0.0), "deckung": ((), np.uint8, 0)}
         out = {}
         for ch, (zusatz, typ, null) in leer.items():
             if not any(ch in e for e in je.values()):
@@ -271,6 +275,9 @@ class Umwandler:
         out = {}
         if "baseColor" in e:
             out["baseColor"] = _groesse(e["baseColor"][..., :3], R)
+            if e["baseColor"].shape[2] == 4:
+                # Alpha 0: dort hat keine Ebene eine Farbe gesetzt, Painter zeigt sein Standardmaterial
+                out["deckung"] = _groesse(e["baseColor"][..., 3], R)
         for ch in ("roughness", "metallic"):
             if ch in e:
                 out[ch] = _groesse(e[ch][..., 0], R)
@@ -299,6 +306,9 @@ class Umwandler:
         self.abdeckung_cache = self.abdeckung
         self.ergebnisse = getattr(self, "ergebnisse", {})
         self.ergebnisse[ts] = E
+        self.leer = getattr(self, "leer", {})
+        d = E.pop("deckung", None)
+        self.leer[ts] = (d < 128) if d is not None and (d < 128).any() else None
         if raster.gekachelt:
             sb.hinweise.append(tr("UV-Kacheln: %s") % ", ".join(str(1001 + u + 10 * v) for u, v in raster.kacheln))
         if self.fehlende_kacheln:
@@ -314,6 +324,13 @@ class Umwandler:
             self.knoten_aktuell = nodes
             bilder = self._bilder_pruefen(nodes, F, self.abdeckung[ts])
             masken, rest, frei = zl.zerlegen(nodes, F, Fr)
+            leer = self.leer.get(ts)
+            if leer is not None:
+                # wo Painter keine Farbe hat, trägt auch keine Farbebene etwas bei
+                rest[leer] = 0
+                for z, m in masken.values():
+                    if "baseColor" in z.get("q", {}):
+                        m[leer] = 0
             for z, m in masken.values():
                 z["maskenbild"] = m
             self._bildebenen(bilder, E, F, rest, frei, self.abdeckung[ts])
@@ -517,7 +534,12 @@ class Umwandler:
         lid = tc("layer.add.fill", name=name)["layer"]
         for ch in KANAELE:
             if ch == "baseColor" and "baseColor" in E:
-                tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), E[ch], "RGB"))
+                leer = self.leer.get(ts)
+                if leer is not None:  # leere Stellen durchsichtig lassen
+                    rgba = np.dstack([E[ch], np.where(leer, 0, 255).astype(np.uint8)])
+                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), rgba, "RGBA"))
+                else:
+                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), E[ch], "RGB"))
             elif ch in ("roughness", "metallic") and ch in E:
                 tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), E[ch], "L"))
             else:
@@ -564,6 +586,8 @@ class Umwandler:
         fa = 1.0
         if farbe is not None and "baseColor" in E:
             d = np.abs(farbe.astype(int) - E["baseColor"].astype(int)).max(-1) > 8
+            if self.leer.get(ts) is not None:
+                d &= ~self.leer[ts]
             abw |= d
             fa = 1 - d[cov].mean() if cov.any() else 1.0
         ra = 1.0
