@@ -1,0 +1,5 @@
+PySide6-Essentials>=6.8,<7
+numpy>=1.26
+h5py>=3.10
+lz4>=4.3
+pillow>=10

@@ -1,0 +1,164 @@
+"""Grundlagen ohne echte .spp-Datei: Leser, Rückrechnung, Übersetzung."""
+import ast
+import glob
+import os
+import struct
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from spp_zu_tcraft import spp, texte, zerlegen as zl  # noqa: E402
+
+
+# ------------------------------------------------ document.bin
+
+def _text(s):
+    b = s.encode()
+    return struct.pack("<I", len(b)) + b
+
+
+def _objekt(klasse, felder, start):
+    """Objekt (Typ 0x12) mit absoluter Endposition, wie Painter es schreibt."""
+    rumpf = _text(klasse) + struct.pack("<H", len(felder))
+    for name, (typ, wert) in felder:
+        rumpf += _text(name) + bytes([typ]) + wert
+    kopf = 1 + 1 + 4  # Typbyte, 0, Ende
+    ende = start + kopf + len(rumpf)
+    return bytes([0x12, 0]) + struct.pack("<I", ende) + rumpf
+
+
+def test_dokument():
+    start = 12
+    # Endpositionen hängen von der Lage ab: erst die Länge ermitteln, dann richtig bauen
+    felder = [("label", (0x10, _text("Ebene 1"))), ("enabled", (0x0a, b"\x01")),
+              ("color", (0x03, struct.pack("<3f", 0.25, 0.5, 1.0))), ("leer", (0x12, b"\xff"))]
+    d = b"X" * 12 + _objekt("DataLayerColor", felder, start)
+    o = spp.dokument_lesen(d)
+    assert o["__class"] == "DataLayerColor"
+    assert o["label"] == "Ebene 1" and o["enabled"] is True
+    assert o["color"] == (0.25, 0.5, 1.0)
+    assert o["leer"] is None
+    # falsche Endposition muss auffallen
+    kaputt = bytearray(d)
+    kaputt[14] ^= 1
+    try:
+        spp.dokument_lesen(bytes(kaputt))
+    except spp.SppFehler:
+        pass
+    else:
+        raise AssertionError("falsche Endposition nicht erkannt")
+
+
+# ------------------------------------------------ Qt-Kopf
+
+def _qt(m):
+    out = struct.pack(">I", len(m))
+    for k, (t, v) in m.items():
+        kb = k.encode("utf-16-be")
+        out += struct.pack(">I", len(kb)) + kb + struct.pack(">IB", t, 0)
+        if t in (2, 3):
+            out += struct.pack(">I", v)
+        else:
+            vb = v.encode("utf-16-be")
+            out += struct.pack(">I", len(vb)) + vb
+    return out
+
+
+def test_bild():
+    import lz4.block
+    w, h = 3, 2
+    bgra = np.arange(w * h * 4, dtype=np.uint8).reshape(h, w, 4)
+    roh = bgra.tobytes()
+    z = lz4.block.compress(roh, store_size=False)
+    kopf = _qt({"width": (3, w), "height": (3, h), "pitch": (3, w * 4), "format": (10, "BGRA8"),
+                "compression": (10, "lz4"), "dataSizeRaw": (3, len(roh)), "dataSizeLZ4": (3, len(z))})
+    a = spp._bild(kopf + z)
+    assert a.shape == (h, w, 4)
+    assert (a[..., 0] == bgra[..., 2]).all() and (a[..., 2] == bgra[..., 0]).all() and (a[..., 3] == bgra[..., 3]).all()
+
+
+# ------------------------------------------------ Rückrechnung
+
+def _fuell(name, farbe, rauheit=None, maske=True, sichtbar=True):
+    q = {"baseColor": ("u", list(farbe))}
+    if rauheit is not None:
+        q["roughness"] = ("u", [rauheit])
+    return {"name": name, "art": "fuellung", "sichtbar": sichtbar, "hatMaske": maske, "maske": None,
+            "q": q, "mix": {}, "hinweise": []}
+
+
+def test_zerlegen():
+    H = W = 64
+    grund = np.array([0.8, 0.8, 0.8])
+    rot = np.array([0.9, 0.05, 0.05])
+    blau = np.array([0.02, 0.1, 0.9])
+    m_rot = np.zeros((H, W), np.float32)
+    m_rot[10:40, 10:40] = 1
+    m_rot[10:40, 40] = 0.5  # weicher Rand
+    m_blau = np.zeros((H, W), np.float32)
+    m_blau[30:50, 30:60] = 1
+    F = grund * (1 - m_rot[..., None]) + rot * m_rot[..., None]
+    F = F * (1 - m_blau[..., None]) + blau * m_blau[..., None]
+    Fr = np.full((H, W), 0.5, np.float32)
+    nodes = [_fuell("Grund", grund, 0.5, maske=False), _fuell("Rot", rot), _fuell("Blau", blau)]
+    masken, rest, frei = zl.zerlegen(nodes, F.astype(np.float32), Fr)
+    assert not frei
+    mr = next(m for z, m in masken.values() if z["name"] == "Rot")
+    mb = next(m for z, m in masken.values() if z["name"] == "Blau")
+    # Blau: genau
+    assert np.abs(mb - m_blau).max() < 0.02, np.abs(mb - m_blau).max()
+    # Rot: dort, wo es nicht von Blau verdeckt ist, genau (darunter ist es egal)
+    sicht = m_blau < 1
+    assert np.abs(mr - m_rot)[sicht].max() < 0.02, np.abs(mr - m_rot)[sicht].max()
+    assert rest.max() < 0.01
+
+
+def test_knoten():
+    it = {"__class": "DataLayerColor", "label": "Fell", "enabled": True, "maskActions": {"items": []},
+          "actions": {"items": [{"__class": "DataActionFill", "sources": [
+              {"__class": "DataSourceUniform", "channelTypes": 1, "color": (0.1, 0.2, 0.3)},
+              {"__class": "DataSourceProcedural", "channelTypes": 2 | 128},
+              {"__class": "DataSourceBitmap", "channelTypes": 8192,
+               "bitmap": {"__class": "DataBitmap", "urlToBitmapRes": "/x?version=abc.image"}}]}]},
+          "perChannelBlending": [{"__class": "DataBlending", "blendingMode": 4, "channelTypes": 1, "opacity": 0.5}]}
+    n = zl.knoten(it)
+    assert n["q"]["baseColor"] == ("u", [0.1, 0.2, 0.3])
+    assert n["q"]["height"][0] == "p" and n["q"]["roughness"][0] == "p"
+    assert n["q"]["metallic"] == ("b", "/x?version=abc.image")
+    assert n["mix"]["baseColor"][:2] == ("Multiply", 0.5)
+    assert n["fremd"] and n["hatMaske"]
+
+
+# ------------------------------------------------ Modell
+
+def test_obj():
+    m = spp.Mesh("Teil", 0, np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], np.float32), None,
+                 np.array([[0, 0], [1, 0], [0, 1]], np.float32), np.array([[0, 1, 2]]))
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "m.obj")
+        spp.obj_schreiben([m], ["Mein Material"], p)
+        t = open(p, encoding="utf-8").read()
+    assert "usemtl Mein Material" in t and "f 1/1 2/2 3/3" in t
+
+
+# ------------------------------------------------ Übersetzung
+
+def test_alle_texte_uebersetzt():
+    fehlt = []
+    for f in glob.glob(os.path.join(os.path.dirname(__file__), "..", "spp_zu_tcraft", "*.py")):
+        for k in ast.walk(ast.parse(open(f, encoding="utf-8").read())):
+            if isinstance(k, ast.Call) and getattr(k.func, "id", None) == "tr" and k.args:
+                a = k.args[0]
+                if isinstance(a, ast.Constant) and isinstance(a.value, str) and a.value not in texte._EN:
+                    fehlt.append("%s: %r" % (os.path.basename(f), a.value))
+    assert not fehlt, "\n".join(fehlt)
+
+
+if __name__ == "__main__":
+    for name, f in list(globals().items()):
+        if name.startswith("test_"):
+            f()
+            print("ok", name)
