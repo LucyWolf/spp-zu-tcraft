@@ -104,10 +104,12 @@ class Fenster(QMainWindow):
         zeile = QHBoxLayout()
         zeile.addWidget(QLabel(tr("Auflösung:")))
         self.aufl = QComboBox()
-        self.aufl.addItem(tr("wie in Painter"), 0)
         for r in (1024, 2048, 4096):
             self.aufl.addItem("%d × %d" % (r, r), r)
-        gemerkt = int(self.einst.value("aufloesung_wahl", 0))
+        self.aufl.addItem(tr("wie in Painter (viel Grafikspeicher)"), 0)
+        self.aufl.setToolTip(tr("TextureCraft hält alle Ebenen eines Sets im Grafikspeicher. Große Sets mit vielen "
+                                "Ebenen in 4096 brauchen mehr als 12 GB und lassen sich dann nicht anzeigen."))
+        gemerkt = int(self.einst.value("aufloesung_stufe", 2048))
         self.aufl.setCurrentIndex(max(0, self.aufl.findData(gemerkt)))
         zeile.addWidget(self.aufl)
         zeile.addStretch(1)
@@ -271,7 +273,7 @@ class Fenster(QMainWindow):
             ziel += ".tcraft"
         self.ziel = ziel
         R = self.aufl.currentData()
-        self.einst.setValue("aufloesung_wahl", R)
+        self.einst.setValue("aufloesung_stufe", R)
         spp, cli = self.spp, self.cli
         self.bericht.clear()
         self.ordner_knopf.setVisible(False)

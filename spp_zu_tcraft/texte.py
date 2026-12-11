@@ -7,7 +7,9 @@ _EN = {
     "Substance-Painter-Datei (.spp) hierher ziehen\noder klicken zum Auswählen":
         "Drop a Substance Painter file (.spp) here\nor click to choose one",
     "Auflösung:": "Resolution:",
-    "wie in Painter": "as in Painter",
+    "wie in Painter (viel Grafikspeicher)": "as in Painter (much GPU memory)",
+    "TextureCraft hält alle Ebenen eines Sets im Grafikspeicher. Große Sets mit vielen Ebenen in 4096 brauchen mehr als 12 GB und lassen sich dann nicht anzeigen.":
+        "TextureCraft keeps all layers of a set in GPU memory. Large sets with many layers at 4096 need more than 12 GB and then cannot be shown.",
     "Name nicht übernommen: %s": "Name not taken over: %s",
     "Auflösung %d auf %d begrenzt": "Resolution %d limited to %d",
     "TextureCraft:": "TextureCraft:",

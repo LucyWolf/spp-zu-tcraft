@@ -48,12 +48,12 @@ After converting, a report shows per texture set how much was rebuilt as real la
 | Substance procedurals / smart materials, height, normal | as a finished image (rest layer, relief layer at the bottom) |
 | paint layers, effects, filters | in the rest layer |
 
-Resolution: as in Painter (default: each texture set and UV tile gets the size it has there, up to 4096), or 1024, 2048 or 4096 for all.
+Resolution: 1024, 2048 (default) or 4096 for all texture sets, or “as in Painter” (each set and UV tile gets the size it has there, up to 4096). TextureCraft keeps every layer of a set in GPU memory: a set with many layers at 4096 can need more than 12 GB and then fails with “Not enough GPU memory”.
 
 ## Command line
 
 ```
-spp-zu-tcraft project.spp [target.tcraft] [--resolution 0] [--texturecraft PATH]
+spp-zu-tcraft project.spp [target.tcraft] [--resolution 2048] [--texturecraft PATH]
 ```
 
 From source: `pip install -r requirements.txt`, then `python -m spp_zu_tcraft`.
@@ -114,12 +114,12 @@ Nach dem Umwandeln zeigt ein Bericht je Texture Set, wie viel als echte Ebenen n
 | Substance-Prozeduren / Smart Materials, Höhe, Normal | als fertiges Bild (Rest-Ebene, Relief-Ebene ganz unten) |
 | Malebenen, Effekte, Filter | in der Rest-Ebene |
 
-Auflösung: wie in Painter (Standard: jedes Texture Set und jede UV-Kachel bekommt die Größe, die sie dort hat, bis 4096), oder 1024, 2048 bzw. 4096 für alle.
+Auflösung: 1024, 2048 (Standard) oder 4096 für alle Texture Sets, oder „wie in Painter“ (jedes Set und jede UV-Kachel bekommt die Größe, die es dort hat, bis 4096). TextureCraft hält alle Ebenen eines Sets im Grafikspeicher: Ein Set mit vielen Ebenen in 4096 kann mehr als 12 GB brauchen und scheitert dann mit „Not enough GPU memory“.
 
 ## Kommandozeile
 
 ```
-spp-zu-tcraft projekt.spp [ziel.tcraft] [--aufloesung 0] [--texturecraft PFAD]
+spp-zu-tcraft projekt.spp [ziel.tcraft] [--aufloesung 2048] [--texturecraft PFAD]
 ```
 
 Aus dem Quellcode: `pip install -r requirements.txt`, dann `python -m spp_zu_tcraft`.

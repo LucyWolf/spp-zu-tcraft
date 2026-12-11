@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.7
+
+**„Not enough GPU memory“ nach dem Umwandeln.** Seit 1.0.6 war „wie in Painter“ der Standard. TextureCraft hält aber alle Ebenen eines Sets im Grafikspeicher, anders als Painter. Ein Set mit 76 Ebenen und zwei 4096er-Kacheln brauchte so mehr als 12 GB und ließ sich nicht mehr anzeigen. Standard ist wieder 2048 für alle Sets. „Wie in Painter“ bleibt wählbar und ist als speicherhungrig gekennzeichnet.
+*Default resolution is 2048 again; “as in Painter” stays available but can exceed GPU memory in TextureCraft.*
+
 ## 1.0.6
 
 **Auflösung wie in Painter.** Das Tool nahm für jedes Texture Set dieselbe Auflösung (Standard 2048), auch wenn ein Set in Painter 4096 hat oder eine einzelne UV-Kachel kleiner gestellt ist. Neuer Standard ist „wie in Painter“: Jedes Set und jede abweichende Kachel bekommt die Größe, die sie dort hat (bis 4096; größer wird für die Rückrechnung im Speicher zu schwer und wird im Bericht genannt). Die festen Größen 1024/2048/4096 lassen sich weiter wählen.

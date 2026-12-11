@@ -1,7 +1,7 @@
 """Start: ohne Angaben das Fenster, mit Angaben die Kommandozeile.
 
     spp-zu-tcraft                          Fenster öffnen
-    spp-zu-tcraft datei.spp [ziel.tcraft] [--aufloesung 0] [--texturecraft PFAD]
+    spp-zu-tcraft datei.spp [ziel.tcraft] [--aufloesung 2048] [--texturecraft PFAD]
     spp-zu-tcraft --pruefen                prüft, ob alle Teile geladen werden (für den Release-Bau)
     spp-zu-tcraft --fenster-probe          öffnet und schließt das Fenster einmal
 """
@@ -40,8 +40,8 @@ def main():
                                  description="Convert a Substance Painter project (.spp) into a TextureCraft project (.tcraft)")
     ap.add_argument("spp")
     ap.add_argument("ziel", nargs="?")
-    ap.add_argument("--aufloesung", "--resolution", type=int, default=0, choices=[0, 512, 1024, 2048, 4096],
-                    help="0 (default): per texture set as in Painter")
+    ap.add_argument("--aufloesung", "--resolution", type=int, default=2048, choices=[0, 512, 1024, 2048, 4096],
+                    help="0: per texture set as in Painter (needs a lot of GPU memory)")
     ap.add_argument("--texturecraft", help="TextureCraft: program, AppImage or texturecraft-cli")
     a = ap.parse_args(args)
     from . import texte

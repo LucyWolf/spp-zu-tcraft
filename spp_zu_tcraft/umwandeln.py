@@ -126,7 +126,7 @@ def _abdeckung(meshes, mat_index, raster):
 
 
 class Umwandler:
-    def __init__(self, spp_pfad, ziel_pfad, aufloesung=0, cli=None, melden=None, abbrechen=None):
+    def __init__(self, spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None):
         self.spp_pfad = spp_pfad
         self.ziel = ziel_pfad
         self.wahl = int(aufloesung or 0)  # 0: je Texture Set wie in Painter
@@ -654,5 +654,5 @@ class Umwandler:
         sb.ebenen += 1
 
 
-def umwandeln(spp_pfad, ziel_pfad, aufloesung=0, cli=None, melden=None, abbrechen=None) -> Bericht:
+def umwandeln(spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None) -> Bericht:
     return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen).los()
