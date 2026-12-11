@@ -64,6 +64,7 @@ _EN = {
     "Für Kachel %s hat Painter kein fertiges Ergebnis gespeichert": "Painter saved no finished result for tile %s",
     "Rest aus Substance (nicht nachbaubar)": "Rest from Substance (cannot be rebuilt)",
     "Relief aus Substance": "Relief from Substance",
+    "Grundwerte aus Substance": "Defaults from Substance",
     "Fertig aus Substance": "Finished from Substance",
     # Fehler
     "Bildformat %s wird noch nicht unterstützt": "Image format %s is not supported yet",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.5
+
+**Rauheit dort, wo Painter keine hat.** Wo keine Ebene Rauheit oder Metall setzt – oder ein Texture Set diese Kanäle gar nicht hat –, rechnet Painters Shader mit festen Standardwerten: Rauheit 0,3, Metall 0. Das Tool übernahm dort 0 bzw. TextureCraft's eigene 0,5, deshalb wirkten z. B. glänzende schwarze Linsen matt. Jetzt liegt ganz unten eine Ebene „Grundwerte aus Substance“ mit diesen Werten, und der Vergleich rechnet mit Painters Standard. Bei einem Testprojekt musste die Rest-Ebene ein Linsen-Set dadurch nicht mehr ganz abdecken.
+*Where no Painter layer sets roughness or metallic, Painter's own defaults (0.3 / 0) are used, in a bottom layer “Defaults from Substance”.*
+
 ## 1.0.4
 
 **Leere Stellen kamen schwarz an.** Wo in Painter keine Ebene eine Farbe setzt, ist Painters gespeichertes Farbbild durchsichtig (Alpha 0), und Painter zeigt dort sein helles Standardmaterial. Das Tool las nur die Farbe darunter – Schwarz – und baute dafür schwarze Masken oder legte die Stellen in die Rest-Ebene. Jetzt bleiben diese Stellen leer, TextureCraft zeigt dort wie Painter sein Standardmaterial. Bei einem Testprojekt sank der Anteil der Rest-Ebene dadurch von 95 % auf 5 %.

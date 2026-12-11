@@ -278,9 +278,17 @@ class Umwandler:
             if e["baseColor"].shape[2] == 4:
                 # Alpha 0: dort hat keine Ebene eine Farbe gesetzt, Painter zeigt sein Standardmaterial
                 out["deckung"] = _groesse(e["baseColor"][..., 3], R)
-        for ch in ("roughness", "metallic"):
+        # Wo keine Ebene Rauheit/Metall setzt (oder der Kanal fehlt), rechnet Painters Shader mit
+        # seinen Standardwerten (lib-sampler: Rauheit 0,3, Metall 0): wert + standard * (1 - deckung)
+        for ch, standard in (("roughness", 0.3), ("metallic", 0.0)):
             if ch in e:
-                out[ch] = _groesse(e[ch][..., 0], R)
+                a = e[ch]
+                w = a[..., 0].astype(np.float32)
+                if a.shape[2] == 2:  # RG8: Wert, Deckung
+                    w += standard * (255 - a[..., 1].astype(np.float32))
+                out[ch] = _groesse(np.clip(np.rint(w), 0, 255).astype(np.uint8), R)
+            elif "baseColor" in e:
+                out[ch] = np.full((R, R), round(standard * 255), np.uint8)
         if "height" in e:
             h = _f16(e["height"], 2)[..., 0]
             out["height"] = np.asarray(Image.fromarray(h, "F").resize((R, R), Image.BILINEAR)) if h.shape[0] != R else h
@@ -344,9 +352,12 @@ class Umwandler:
                 relief = {"name": tr("Relief aus Substance"), "art": "relief", "sichtbar": True, "hatMaske": False,
                           "hoehe": h if hat_h else None, "normal": n if hat_n else None, "hinweise": []}
                 sb.hinweise.append(tr("Höhe/Normal als fertiges Bild in „%s“ (unterste Ebene)") % tr("Relief aus Substance"))
-            vor = None
+            # ganz unten Painters Standardwerte, die überall gelten, wo keine Ebene Rauheit/Metall setzt
+            vor = self._anlegen({"name": tr("Grundwerte aus Substance"), "art": "grund", "sichtbar": True,
+                                 "hatMaske": False, "hinweise": []}, None, None, vorher)
+            angelegt.append(vor)
             if relief:
-                vor = self._anlegen(relief, None, None, vorher)
+                vor = self._anlegen(relief, vor, None, vorher)
                 angelegt.append(vor)
             for nd in nodes:
                 vor = self._anlegen(nd, vor, None, vorher)
@@ -356,7 +367,7 @@ class Umwandler:
             for nd in zl.alle(nodes):
                 for h_ in nd["hinweise"]:
                     sb.hinweise.append("%s: %s" % (nd["name"], h_))
-            sb.ebenen = sum(1 for _ in zl.alle(nodes)) + (1 if relief else 0)
+            sb.ebenen = sum(1 for _ in zl.alle(nodes)) + (2 if relief else 1)
         except InterruptedError:
             raise
         except Exception as e:
@@ -449,6 +460,10 @@ class Umwandler:
             tc("layer.select", layer=vorher[0])
         if n["art"] == "gruppe":
             lid = tc("layer.add.group", name=n["name"])["layer"]
+        elif n["art"] == "grund":
+            lid = tc("layer.add.fill", name=n["name"], roughness=0.3, metallic=0.0)["layer"]
+            for ch in ("baseColor", "height", "normal"):
+                tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
         elif n["art"] == "relief":
             lid = tc("layer.add.fill", name=n["name"])["layer"]
             for ch in ("baseColor", "roughness", "metallic"):
