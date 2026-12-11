@@ -66,6 +66,9 @@ _EN = {
         "the image is offset or projected in Painter: taken over the way it lies on the mesh (with a mask)",
     "Painter hat kein fertiges Ergebnis gespeichert": "Painter saved no finished result",
     "UV-Kacheln: %s": "UV tiles: %s",
+    "Deckkraft aus Substance": "Opacity from Substance",
+    "Deckkraft aus dem Painter-Kanal „Alpha“/„Opacity“ in „%s“ (oberste Ebene)":
+        "Opacity from the Painter channel “Alpha”/“Opacity” in “%s” (top layer)",
     "Für Kachel %s hat Painter kein fertiges Ergebnis gespeichert": "Painter saved no finished result for tile %s",
     "Rest aus Substance (nicht nachbaubar)": "Rest from Substance (cannot be rebuilt)",
     "Relief aus Substance": "Relief from Substance",

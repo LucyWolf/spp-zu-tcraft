@@ -461,25 +461,42 @@ class SppDatei:
                 return k
         return [(0, 0)]
 
+    def _zuordnung(self, mat: Material, g) -> dict:
+        """{(u, v): Name der Cache-Gruppe} für die Kacheln des Materials."""
+        vorhanden = {int(k): k for k in g if k.isdigit()}  # andere Einträge (z. B. "header") überspringen
+        kacheln = self.kacheln(mat)
+        if len(kacheln) == 1 and len(vorhanden) == 1:
+            return {kacheln[0]: next(iter(vorhanden.values()))}
+        zuordnung = {}
+        for k in kacheln:
+            for schluessel in kachel_schluessel(*k):
+                if schluessel in vorhanden and vorhanden[schluessel] not in zuordnung.values():
+                    zuordnung[k] = vorhanden[schluessel]
+                    break
+        return zuordnung
+
+    def nutzerkanal(self, mat: Material, namen) -> dict:
+        """Painters fertiges Ergebnis eines eigenen Kanals, dessen Name (klein) in namen steht:
+        {(u, v): Grauwert float32}. Leer, wenn es keinen solchen Kanal gibt."""
+        bit = next((c["type"] for c in mat.roh["stacks"][0].get("channels", [])
+                    if (c.get("userName") or "").strip().lower() in namen), None)
+        g = self.h.get("texture-cache/%d" % mat.uid)
+        if bit is None or g is None:
+            return {}
+        out = {}
+        for k, name in self._zuordnung(mat, g).items():
+            if str(bit) in g[name]:
+                out[k] = cache_werte(bytes(g[name][str(bit)][()]))[..., 0]
+        return out
+
     def ergebnis(self, mat: Material) -> dict:
         """Painters fertige Texturen dieses Materials: {(u, v): {Kanal: Bild}} in der Form von _einheitlich,
         Zeilen oben->unten."""
         g = self.h.get("texture-cache/%d" % mat.uid)
         if g is None:
             return {}
-        vorhanden = {int(k): k for k in g if k.isdigit()}  # andere Einträge (z. B. "header") überspringen
-        kacheln = self.kacheln(mat)
-        if len(kacheln) == 1 and len(vorhanden) == 1:
-            zuordnung = {kacheln[0]: next(iter(vorhanden.values()))}
-        else:
-            zuordnung = {}
-            for k in kacheln:
-                for schluessel in kachel_schluessel(*k):
-                    if schluessel in vorhanden and vorhanden[schluessel] not in zuordnung.values():
-                        zuordnung[k] = vorhanden[schluessel]
-                        break
         out = {}
-        for k, name in zuordnung.items():
+        for k, name in self._zuordnung(mat, g).items():
             kg = g[name]
             out[k] = {ch: _einheitlich(ch, cache_werte(bytes(kg[str(bit)][()]))) for bit, ch in KANAL.items() if str(bit) in kg}
         return out

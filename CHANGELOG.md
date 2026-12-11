@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.8
+
+**Durchsichtige Teile aus einem eigenen Alpha-Kanal.** Manche Projekte steuern die Durchsichtigkeit (z. B. von Linsen über den Augen) nicht über Painters Deckkraft-Kanal, sondern über einen eigenen Kanal „Alpha“ oder „Opacity“, den erst der Shader im Spiel auswertet. Das Tool übernahm ihn nicht, die Teile waren in TextureCraft undurchsichtig. Jetzt wird er zum Deckkraft-Kanal des Sets, als oberste Ebene „Deckkraft aus Substance“.
+*A custom Painter channel named “Alpha”/“Opacity” becomes the opacity channel in TextureCraft (top layer “Opacity from Substance”).*
+
 ## 1.0.7
 
 **„Not enough GPU memory“ nach dem Umwandeln.** Seit 1.0.6 war „wie in Painter“ der Standard. TextureCraft hält aber alle Ebenen eines Sets im Grafikspeicher, anders als Painter. Ein Set mit 76 Ebenen und zwei 4096er-Kacheln brauchte so mehr als 12 GB und ließ sich nicht mehr anzeigen. Standard ist wieder 2048 für alle Sets. „Wie in Painter“ bleibt wählbar und ist als speicherhungrig gekennzeichnet.

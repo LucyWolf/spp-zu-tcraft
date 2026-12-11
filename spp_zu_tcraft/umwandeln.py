@@ -390,6 +390,10 @@ class Umwandler:
                 for h_ in nd["hinweise"]:
                     sb.hinweise.append("%s: %s" % (nd["name"], h_))
             sb.ebenen = sum(1 for _ in zl.alle(nodes)) + (2 if relief else 1)
+            if self._deckkraft(mat, ts, raster):
+                sb.ebenen += 1
+                sb.hinweise.append(tr("Deckkraft aus dem Painter-Kanal „Alpha“/„Opacity“ in „%s“ (oberste Ebene)")
+                                   % tr("Deckkraft aus Substance"))
         except InterruptedError:
             raise
         except Exception as e:
@@ -403,6 +407,38 @@ class Umwandler:
                 self._fertigbild(ts, E, vorher)
             except Exception as e2:
                 sb.fehler += "; " + tr("auch das fertige Bild ging nicht: %s") % e2
+
+    def _deckkraft(self, mat, ts, raster):
+        """Ein eigener Painter-Kanal "Alpha"/"Opacity" (z. B. durchsichtige Linsen, die erst der Shader im Spiel
+        auswertet) wird in TextureCraft zum Deckkraft-Kanal, als oberste Ebene mit Painters fertigem Ergebnis."""
+        je = self.spp.nutzerkanal(mat, ("alpha", "opacity", "transparency", "deckkraft"))
+        if not je:
+            return False
+        R = raster.R
+        a = np.ones((raster.nv * R, raster.nu * R), np.float32)
+        for (u, v), w in je.items():
+            if (u, v) in raster.kacheln:
+                w = np.ascontiguousarray(w, np.float32)
+                if w.shape != (R, R):
+                    w = np.asarray(Image.fromarray(w, "F").resize((R, R), Image.BILINEAR))
+                a[raster.feld(u, v)] = w
+        tc = self.tc
+        try:
+            tc("textureSet.channel.add", ts=ts, channel="opacity")
+        except Exception:
+            pass  # schon da
+        oben = tc.raw("session.inspect")["layers"]
+        if oben:
+            tc("layer.select", layer=oben[0]["id"])
+        lid = tc("layer.add.fill", name=tr("Deckkraft aus Substance"))["layer"]
+        for ch in KANAELE:
+            tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
+        bild = self._png("deckkraft_%d.png" % lid, (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8), "L")
+        tc("layer.fill.set", layer=lid, channel="opacity", image=bild)
+        self._ueber_kacheln(layer=lid)
+        if oben and oben[0]["id"] != lid:
+            tc("layer.move", layer=lid, above=oben[0]["id"])
+        return True
 
     def _bilder_pruefen(self, nodes, F, cov):
         """Sichtbare Bild-Ebenen suchen. Eine ohne Maske, deren Bild nicht 1:1 auf den UVs liegt (in Painter
