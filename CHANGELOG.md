@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.9
+
+**Rest-Ebene enthielt die ganze Textur.** Das Bild der Ebene „Rest aus Substance“ war Painters komplettes Endergebnis; erst die Maske schnitt es auf die Rest-Stellen zu. Im Bild stand dadurch auch alles, was längst als echte Ebene nachgebaut ist – verwirrend und beim Bearbeiten oder Abschalten der Maske falsch. Jetzt enthält das Bild nur noch die Stellen, die die Rest-Ebene übernimmt (mit 2 Pixeln Rand); der Rest ist durchsichtig. Das Aussehen ändert sich nicht.
+*The rest layer's image now only contains the areas it takes over, not the whole texture.*
+
 ## 1.0.8
 
 **Durchsichtige Teile aus einem eigenen Alpha-Kanal.** Manche Projekte steuern die Durchsichtigkeit (z. B. von Linsen über den Augen) nicht über Painters Deckkraft-Kanal, sondern über einen eigenen Kanal „Alpha“ oder „Opacity“, den erst der Shader im Spiel auswertet. Das Tool übernahm ihn nicht, die Teile waren in TextureCraft undurchsichtig. Jetzt wird er zum Deckkraft-Kanal des Sets, als oberste Ebene „Deckkraft aus Substance“.

@@ -605,16 +605,26 @@ class Umwandler:
         if top is not None:
             tc("layer.select", layer=top)
         lid = tc("layer.add.fill", name=name)["layer"]
+        # Als Rest-Ebene nur das ins Bild, was sie übernimmt (mit etwas Rand gegen Farbsäume beim Filtern);
+        # sonst steckt im Bild die ganze Textur, auch alles längst Nachgebaute.
+        drin = _dehnen(maske, 2) if maske is not None else None
+        leer = self.leer.get(ts)
         for ch in KANAELE:
             if ch == "baseColor" and "baseColor" in E:
-                leer = self.leer.get(ts)
-                if leer is not None:  # leere Stellen durchsichtig lassen
-                    rgba = np.dstack([E[ch], np.where(leer, 0, 255).astype(np.uint8)])
+                if leer is not None or drin is not None:  # leere und nicht übernommene Stellen durchsichtig
+                    sichtbar = np.ones(E[ch].shape[:2], bool)
+                    if leer is not None:
+                        sichtbar &= ~leer
+                    if drin is not None:
+                        sichtbar &= drin
+                    rgba = np.dstack([np.where(sichtbar[..., None], E[ch], 0).astype(np.uint8),
+                                      np.where(sichtbar, 255, 0).astype(np.uint8)])
                     tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), rgba, "RGBA"))
                 else:
                     tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), E[ch], "RGB"))
             elif ch in ("roughness", "metallic") and ch in E:
-                tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), E[ch], "L"))
+                w = E[ch] if drin is None else np.where(drin, E[ch], 0).astype(np.uint8)
+                tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), w, "L"))
             else:
                 tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
         self._ueber_kacheln(layer=lid)
