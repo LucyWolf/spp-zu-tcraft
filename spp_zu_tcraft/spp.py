@@ -255,6 +255,61 @@ def _cache_textur(d: bytes) -> np.ndarray:
     return np.frombuffer(roh, np.uint8).reshape(h, w, ch)[::-1]
 
 
+# OpenGL-Formate im texture-cache: Komponenten und Datentyp. Painter kann jeden Kanal in 8/16 Bit
+# oder als 16/32-Bit-Gleitkomma speichern; die Farbe gilt dabei immer als gammakorrigiert.
+_FORMATE = {
+    0x8229: (1, np.uint8), 0x822B: (2, np.uint8), 0x8051: (3, np.uint8), 0x8058: (4, np.uint8),
+    0x8C41: (3, np.uint8), 0x8C43: (4, np.uint8),
+    0x822A: (1, np.uint16), 0x822C: (2, np.uint16), 0x8054: (3, np.uint16), 0x805B: (4, np.uint16),
+    0x822D: (1, np.float16), 0x822F: (2, np.float16), 0x881B: (3, np.float16), 0x881A: (4, np.float16),
+    0x822E: (1, np.float32), 0x8230: (2, np.float32), 0x8815: (3, np.float32), 0x8814: (4, np.float32),
+}
+
+
+def cache_werte(d: bytes) -> np.ndarray:
+    """Ein Bild aus dem texture-cache als float32 (H, W, Komponenten): ganze Zahlen auf 0..1,
+    Gleitkomma unverändert. Zeilen von oben nach unten."""
+    m, _ = _qt_kopf(d)
+    a = _cache_textur(d)
+    h, w = a.shape[:2]
+    f = _FORMATE.get(m.get("internalFormat"))
+    if f is None:
+        n, typ = a.shape[2], np.uint8  # unbekannt: wie 8 Bit lesen
+    else:
+        n, typ = f
+    if a.shape[2] != n * np.dtype(typ).itemsize:
+        raise SppFehler("texture cache: format 0x%x does not fit its size" % (m.get("internalFormat") or 0))
+    x = np.ascontiguousarray(a).view(typ).reshape(h, w, n).astype(np.float32)
+    if typ == np.uint8:
+        x /= 255.0
+    elif typ == np.uint16:
+        x /= 65535.0
+    return x
+
+
+def _zu8(x):
+    return np.clip(np.rint(x * 255.0), 0, 255).astype(np.uint8)
+
+
+def _einheitlich(ch, x):
+    """Painters Kanal in eine feste Form: Farbe uint8 RGBA, Rauheit/Metall uint8 (Wert, Deckung),
+    Höhe float32 (H, W), Normal float32 (H, W, 3)."""
+    n = x.shape[2]
+    if ch == "baseColor":
+        if n == 1:
+            x = np.repeat(x, 3, -1)
+        x = x[..., :4] if n >= 4 else np.dstack([x[..., :3], np.ones(x.shape[:2], np.float32)])
+        return _zu8(x)
+    if ch in ("roughness", "metallic"):
+        deckung = x[..., 1] if n == 2 else (x[..., 3] if n == 4 else np.ones(x.shape[:2], np.float32))
+        return _zu8(np.dstack([x[..., 0], deckung]))
+    if ch == "height":
+        return x[..., 0]
+    if ch == "normal":
+        return x[..., :3] if n >= 3 else np.dstack([x[..., 0], x[..., min(1, n - 1)], np.ones(x.shape[:2], np.float32)])
+    return x
+
+
 def _bild(d: bytes) -> np.ndarray:
     """Eine eingebettete Bild-Ressource als RGBA uint8."""
     m, o = _qt_kopf(d)
@@ -407,11 +462,12 @@ class SppDatei:
         return [(0, 0)]
 
     def ergebnis(self, mat: Material) -> dict:
-        """Painters fertige Texturen dieses Materials: {(u, v): {Kanal: Bild}} (uint8, Zeilen oben->unten)."""
+        """Painters fertige Texturen dieses Materials: {(u, v): {Kanal: Bild}} in der Form von _einheitlich,
+        Zeilen oben->unten."""
         g = self.h.get("texture-cache/%d" % mat.uid)
         if g is None:
             return {}
-        vorhanden = {int(k): k for k in g}
+        vorhanden = {int(k): k for k in g if k.isdigit()}  # andere Einträge (z. B. "header") überspringen
         kacheln = self.kacheln(mat)
         if len(kacheln) == 1 and len(vorhanden) == 1:
             zuordnung = {kacheln[0]: next(iter(vorhanden.values()))}
@@ -425,7 +481,7 @@ class SppDatei:
         out = {}
         for k, name in zuordnung.items():
             kg = g[name]
-            out[k] = {ch: _cache_textur(bytes(kg[str(bit)][()])) for bit, ch in KANAL.items() if str(bit) in kg}
+            out[k] = {ch: _einheitlich(ch, cache_werte(bytes(kg[str(bit)][()]))) for bit, ch in KANAL.items() if str(bit) in kg}
         return out
 
     def bild(self, url: str) -> np.ndarray | None:

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.6
+
+**Auflösung wie in Painter.** Das Tool nahm für jedes Texture Set dieselbe Auflösung (Standard 2048), auch wenn ein Set in Painter 4096 hat oder eine einzelne UV-Kachel kleiner gestellt ist. Neuer Standard ist „wie in Painter“: Jedes Set und jede abweichende Kachel bekommt die Größe, die sie dort hat (bis 4096; größer wird für die Rückrechnung im Speicher zu schwer und wird im Bericht genannt). Die festen Größen 1024/2048/4096 lassen sich weiter wählen.
+*New default resolution “as in Painter”: each texture set and UV tile gets its Painter size (up to 4096).*
+
+**Kanäle in 16 oder 32 Bit wurden falsch gelesen.** Painter kann jeden Kanal auch als 16-Bit- oder Gleitkomma-Bild speichern. Das Tool las Farbe, Rauheit und Metall immer als 8 Bit und Höhe/Normal immer als 16-Bit-Gleitkomma – bei anderen Formaten kamen still falsche Werte heraus. Jetzt wird Painters Formatangabe ausgewertet.
+*Channels stored as 16-bit or floating point in Painter are now read correctly.*
+
+**Materialnamen mit `#` oder Leerzeichen am Rand.** Die Namen gingen unverändert in die Modelldatei, in der `#` einen Kommentar einleitet. So ein Set fand das Tool in TextureCraft nicht wieder und übernahm es nur als fertiges Bild. Jetzt stehen dort neutrale Namen, die Sets werden danach auf Painters Namen umbenannt.
+*Material names containing “#” or surrounding spaces no longer break a texture set.*
+
+**Kleinere Fehler.** Nicht quadratische Sets ließen das Einlesen von Höhe/Normal abstürzen; ein unerwarteter Eintrag in Painters Zwischenspeicher brach das Lesen ab. Der Bericht listet die Sets jetzt in Painters Reihenfolge.
+*Non-square sets and unexpected cache entries no longer crash; the report follows Painter's set order.*
+
 ## 1.0.5
 
 **Rauheit dort, wo Painter keine hat.** Wo keine Ebene Rauheit oder Metall setzt – oder ein Texture Set diese Kanäle gar nicht hat –, rechnet Painters Shader mit festen Standardwerten: Rauheit 0,3, Metall 0. Das Tool übernahm dort 0 bzw. TextureCraft's eigene 0,5, deshalb wirkten z. B. glänzende schwarze Linsen matt. Jetzt liegt ganz unten eine Ebene „Grundwerte aus Substance“ mit diesen Werten, und der Vergleich rechnet mit Painters Standard. Bei einem Testprojekt musste die Rest-Ebene ein Linsen-Set dadurch nicht mehr ganz abdecken.

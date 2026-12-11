@@ -7,6 +7,9 @@ _EN = {
     "Substance-Painter-Datei (.spp) hierher ziehen\noder klicken zum Auswählen":
         "Drop a Substance Painter file (.spp) here\nor click to choose one",
     "Auflösung:": "Resolution:",
+    "wie in Painter": "as in Painter",
+    "Name nicht übernommen: %s": "Name not taken over: %s",
+    "Auflösung %d auf %d begrenzt": "Resolution %d limited to %d",
     "TextureCraft:": "TextureCraft:",
     "wird gesucht …": "searching …",
     "nicht gefunden": "not found",

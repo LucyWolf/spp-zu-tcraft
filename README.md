@@ -48,12 +48,12 @@ After converting, a report shows per texture set how much was rebuilt as real la
 | Substance procedurals / smart materials, height, normal | as a finished image (rest layer, relief layer at the bottom) |
 | paint layers, effects, filters | in the rest layer |
 
-Resolution: 1024, 2048 (default) or 4096 per texture set.
+Resolution: as in Painter (default: each texture set and UV tile gets the size it has there, up to 4096), or 1024, 2048 or 4096 for all.
 
 ## Command line
 
 ```
-spp-zu-tcraft project.spp [target.tcraft] [--resolution 2048] [--texturecraft PATH]
+spp-zu-tcraft project.spp [target.tcraft] [--resolution 0] [--texturecraft PATH]
 ```
 
 From source: `pip install -r requirements.txt`, then `python -m spp_zu_tcraft`.
@@ -114,12 +114,12 @@ Nach dem Umwandeln zeigt ein Bericht je Texture Set, wie viel als echte Ebenen n
 | Substance-Prozeduren / Smart Materials, Höhe, Normal | als fertiges Bild (Rest-Ebene, Relief-Ebene ganz unten) |
 | Malebenen, Effekte, Filter | in der Rest-Ebene |
 
-Auflösung: 1024, 2048 (Standard) oder 4096 je Texture Set.
+Auflösung: wie in Painter (Standard: jedes Texture Set und jede UV-Kachel bekommt die Größe, die sie dort hat, bis 4096), oder 1024, 2048 bzw. 4096 für alle.
 
 ## Kommandozeile
 
 ```
-spp-zu-tcraft projekt.spp [ziel.tcraft] [--aufloesung 2048] [--texturecraft PFAD]
+spp-zu-tcraft projekt.spp [ziel.tcraft] [--aufloesung 0] [--texturecraft PFAD]
 ```
 
 Aus dem Quellcode: `pip install -r requirements.txt`, dann `python -m spp_zu_tcraft`.

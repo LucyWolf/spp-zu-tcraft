@@ -104,9 +104,11 @@ class Fenster(QMainWindow):
         zeile = QHBoxLayout()
         zeile.addWidget(QLabel(tr("Auflösung:")))
         self.aufl = QComboBox()
+        self.aufl.addItem(tr("wie in Painter"), 0)
         for r in (1024, 2048, 4096):
             self.aufl.addItem("%d × %d" % (r, r), r)
-        self.aufl.setCurrentIndex([1024, 2048, 4096].index(int(self.einst.value("aufloesung", 2048))))
+        gemerkt = int(self.einst.value("aufloesung_wahl", 0))
+        self.aufl.setCurrentIndex(max(0, self.aufl.findData(gemerkt)))
         zeile.addWidget(self.aufl)
         zeile.addStretch(1)
         self.zahnrad = QToolButton()
@@ -269,7 +271,7 @@ class Fenster(QMainWindow):
             ziel += ".tcraft"
         self.ziel = ziel
         R = self.aufl.currentData()
-        self.einst.setValue("aufloesung", R)
+        self.einst.setValue("aufloesung_wahl", R)
         spp, cli = self.spp, self.cli
         self.bericht.clear()
         self.ordner_knopf.setVisible(False)

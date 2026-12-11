@@ -205,6 +205,24 @@ def test_obj():
 
 # ------------------------------------------------ Übersetzung
 
+def test_kanalformate():
+    # Farbe: 8 Bit RGBA bleibt, 16F RGB bekommt volle Deckung, Grau wird zu RGB
+    f = spp._einheitlich("baseColor", np.full((2, 2, 4), 0.5, np.float32))
+    assert f.dtype == np.uint8 and f.shape == (2, 2, 4) and f[0, 0, 0] == 128
+    f = spp._einheitlich("baseColor", np.full((2, 2, 3), 1.5, np.float32))
+    assert (f[..., :3] == 255).all() and (f[..., 3] == 255).all()
+    assert spp._einheitlich("baseColor", np.zeros((2, 2, 1), np.float32)).shape == (2, 2, 4)
+    # Rauheit: (Wert, Deckung) aus RG, RGBA (Deckung im Alpha) oder L (volle Deckung)
+    r = spp._einheitlich("roughness", np.dstack([np.full((2, 2), 0.2), np.zeros((2, 2))]).astype(np.float32))
+    assert r.shape == (2, 2, 2) and r[0, 0, 0] == 51 and r[0, 0, 1] == 0
+    r = spp._einheitlich("roughness", np.dstack([np.full((2, 2, 3), 0.2), np.ones((2, 2))]).astype(np.float32))
+    assert r[0, 0, 1] == 255
+    assert spp._einheitlich("metallic", np.ones((2, 2, 1), np.float32))[0, 0, 1] == 255
+    # Höhe und Normal bleiben Gleitkomma
+    assert spp._einheitlich("height", np.full((2, 2, 2), -0.25, np.float32))[0, 0] == -0.25
+    assert spp._einheitlich("normal", np.ones((2, 2, 4), np.float32)).shape == (2, 2, 3)
+
+
 def test_alle_texte_uebersetzt():
     fehlt = []
     for f in glob.glob(os.path.join(os.path.dirname(__file__), "..", "spp_zu_tcraft", "*.py")):

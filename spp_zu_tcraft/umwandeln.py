@@ -16,6 +16,7 @@ from .texte import tr
 from .spp import SppDatei, obj_schreiben
 from .texturecraft import TextureCraft, finden
 
+MAX_AUFLOESUNG = 4096  # größer wird für die Rückrechnung im Speicher zu schwer
 KANAELE = ("baseColor", "roughness", "metallic", "height", "normal")
 
 
@@ -39,7 +40,7 @@ class Bericht:
 
     def text(self):
         z = [tr("Gespeichert: %s (%.0f s)") % (self.ziel, self.dauer), ""]
-        for s in sorted(self.sets, key=lambda s: (s.fehler is None, s.ende)):
+        for s in sorted(self.sets, key=lambda s: (s.fehler is None, s.name.casefold())):  # wie Painters Liste
             if s.fehler:
                 z.append("✗ " + tr("%s: nur als fertiges Bild übernommen (%s)") % (s.name, s.fehler))
                 continue
@@ -85,10 +86,6 @@ def _groesse(a, R, resample=Image.BOX):
     return np.asarray(Image.fromarray(np.ascontiguousarray(a), modus).resize((R, R), rs))
 
 
-def _f16(a, n):
-    return np.frombuffer(np.ascontiguousarray(a).tobytes(), np.float16).reshape(a.shape[0], a.shape[1], n).astype(np.float32)
-
-
 @dataclass
 class Raster:
     """Die UV-Kacheln eines Texture Sets. Mehrere Kacheln (UDIM) liegen nebeneinander in einem großen Bild:
@@ -129,10 +126,11 @@ def _abdeckung(meshes, mat_index, raster):
 
 
 class Umwandler:
-    def __init__(self, spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None):
+    def __init__(self, spp_pfad, ziel_pfad, aufloesung=0, cli=None, melden=None, abbrechen=None):
         self.spp_pfad = spp_pfad
         self.ziel = ziel_pfad
-        self.R = int(aufloesung)
+        self.wahl = int(aufloesung or 0)  # 0: je Texture Set wie in Painter
+        self.R = self.wahl or 2048
         self.cli = cli
         self.melden_fn = melden or (lambda text, anteil=None: print(text, flush=True))
         self.abbrechen = abbrechen or (lambda: False)
@@ -192,7 +190,10 @@ class Umwandler:
             namen = self.spp.mesh_materialnamen
             reihe = [namen.index(m.mesh_name) for m in sorted(self.spp.materialien, key=lambda m: m.name.casefold())
                      if m.mesh_name in namen]
-            obj_schreiben(self.spp.meshes, namen, os.path.join(self.ordner, "modell.obj"), reihe)
+            # In der OBJ neutrale Namen: "#" leitet dort einen Kommentar ein, Leerzeichen am Rand gehen verloren.
+            # Die Sets bekommen am Ende ihre Painter-Namen.
+            platzhalter = ["spp_material_%d" % i for i in range(len(namen))]
+            obj_schreiben(self.spp.meshes, platzhalter, os.path.join(self.ordner, "modell.obj"), reihe)
             self.melden(tr("TextureCraft starten"), 0.04)
             self.tc = TextureCraft(finden(self.cli), self.ordner)
             projekt = os.path.splitext(os.path.basename(self.ziel))[0]
@@ -202,7 +203,7 @@ class Umwandler:
             mats = self.spp.materialien
             arbeit = []
             for i, mat in enumerate(mats):
-                ts = sets.get(mat.mesh_name)
+                ts = sets.get(platzhalter[namen.index(mat.mesh_name)]) if mat.mesh_name in namen else None
                 if ts is None:
                     self.bericht.sets.append(SetBericht(mat.name, fehler=tr("kein passender Modellteil")))
                     continue
@@ -211,6 +212,8 @@ class Umwandler:
                 self.melden(tr("Ebenen nachbauen: %s") % mat.name, 0.06 + 0.6 * i / len(arbeit))
                 sb = SetBericht(mat.name)
                 self.bericht.sets.append(sb)
+                if not self.wahl:
+                    self._painter_aufloesung(mat, ts, sb)
                 self._set_bauen(mat, ts, sb)
             self.melden(tr("Mit Substance vergleichen"), 0.68)
             for i, (mat, ts) in enumerate(arbeit):
@@ -225,11 +228,11 @@ class Umwandler:
                 if not sb.fehler:
                     sb.ende = self._vergleich(mat, ts)[2]
             for mat, ts in arbeit:
-                if mat.name != mat.mesh_name:
-                    try:
-                        self.tc("textureSet.rename", ts=ts, name=mat.name)
-                    except Exception:
-                        pass
+                try:
+                    self.tc("textureSet.rename", ts=ts, name=mat.name)
+                except Exception as e:
+                    sb = next(s for s in self.bericht.sets if s.name == mat.name)
+                    sb.hinweise.append(tr("Name nicht übernommen: %s") % e)
             self.melden(tr("Speichern"), 0.97)
             self.tc.raw("project.save", path="ergebnis.tcraft")
             self.tc.beenden()
@@ -275,28 +278,47 @@ class Umwandler:
         out = {}
         if "baseColor" in e:
             out["baseColor"] = _groesse(e["baseColor"][..., :3], R)
-            if e["baseColor"].shape[2] == 4:
-                # Alpha 0: dort hat keine Ebene eine Farbe gesetzt, Painter zeigt sein Standardmaterial
-                out["deckung"] = _groesse(e["baseColor"][..., 3], R)
+            # Alpha 0: dort hat keine Ebene eine Farbe gesetzt, Painter zeigt sein Standardmaterial
+            out["deckung"] = _groesse(e["baseColor"][..., 3], R)
         # Wo keine Ebene Rauheit/Metall setzt (oder der Kanal fehlt), rechnet Painters Shader mit
         # seinen Standardwerten (lib-sampler: Rauheit 0,3, Metall 0): wert + standard * (1 - deckung)
         for ch, standard in (("roughness", 0.3), ("metallic", 0.0)):
             if ch in e:
-                a = e[ch]
-                w = a[..., 0].astype(np.float32)
-                if a.shape[2] == 2:  # RG8: Wert, Deckung
-                    w += standard * (255 - a[..., 1].astype(np.float32))
+                a = e[ch]  # Wert, Deckung
+                w = a[..., 0].astype(np.float32) + standard * (255 - a[..., 1].astype(np.float32))
                 out[ch] = _groesse(np.clip(np.rint(w), 0, 255).astype(np.uint8), R)
             elif "baseColor" in e:
                 out[ch] = np.full((R, R), round(standard * 255), np.uint8)
         if "height" in e:
-            h = _f16(e["height"], 2)[..., 0]
-            out["height"] = np.asarray(Image.fromarray(h, "F").resize((R, R), Image.BILINEAR)) if h.shape[0] != R else h
+            h = np.ascontiguousarray(e["height"], np.float32)
+            out["height"] = np.asarray(Image.fromarray(h, "F").resize((R, R), Image.BILINEAR)) if h.shape[:2] != (R, R) else h
         if "normal" in e:
-            n = _f16(e["normal"], 4)[..., :3]
+            n = np.ascontiguousarray(e["normal"], np.float32)
             out["normal"] = np.stack([np.asarray(Image.fromarray(np.ascontiguousarray(n[..., i]), "F").resize((R, R), Image.BILINEAR))
-                                      for i in range(3)], -1) if n.shape[0] != R else n
+                                      for i in range(3)], -1) if n.shape[:2] != (R, R) else n
         return out
+
+    def _painter_aufloesung(self, mat, ts, sb):
+        """Auflösung des Texture Sets (und abweichender UV-Kacheln) wie in Painter einstellen."""
+        R = mat.aufloesung
+        if R > MAX_AUFLOESUNG:
+            sb.hinweise.append(tr("Auflösung %d auf %d begrenzt") % (R, MAX_AUFLOESUNG))
+        R = self.R = min(max(R, 512), MAX_AUFLOESUNG)
+        self.tc("textureSet.resolution", ts=ts, resolution=R)
+        r = mat.roh
+        if not r.get("useUVTiles"):
+            return
+        aktiv = set(self.spp.kacheln(mat))
+        for t in r.get("uvTiles") or []:
+            try:
+                u, v = (int(x) for x in t["indices"])
+                if (u, v) not in aktiv or not t.get("resolutionOverridden"):
+                    continue
+                k = min(max(2 ** int(t["resolutionLog2"][0]), 512), MAX_AUFLOESUNG)
+                if k != R:
+                    self.tc("textureSet.tile.resolution", ts=ts, tile=1001 + u + 10 * v, resolution=k)
+            except Exception:
+                continue
 
     def _set_bauen(self, mat, ts, sb):
         tc = self.tc
@@ -620,6 +642,7 @@ class Umwandler:
 
     def _rest_ebene(self, mat, ts, sb):
         self.ras = self.raster[ts]
+        self.R = self.ras.R
         abw, fa, gesamt, ra = self._vergleich(mat, ts)
         sb.farbe, sb.rauheit = fa, ra
         if not abw.any():
@@ -631,5 +654,5 @@ class Umwandler:
         sb.ebenen += 1
 
 
-def umwandeln(spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None) -> Bericht:
+def umwandeln(spp_pfad, ziel_pfad, aufloesung=0, cli=None, melden=None, abbrechen=None) -> Bericht:
     return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen).los()
