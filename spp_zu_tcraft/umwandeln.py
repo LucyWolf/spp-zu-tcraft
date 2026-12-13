@@ -14,9 +14,12 @@ from PIL import Image, ImageDraw
 from . import zerlegen as zl
 from .texte import tr
 from .spp import SppDatei, obj_schreiben
+from .masken import Atlas, Nachbau
+from .rueckseiten import Szene
 from .texturecraft import TextureCraft, finden
 
-MAX_AUFLOESUNG = 4096  # größer wird für die Rückrechnung im Speicher zu schwer
+MAX_AUFLOESUNG = 4096  # größer wird im Speicher zu schwer
+MASKEN_AUFLOESUNG = 2048  # Masken werden so fein ausgerechnet (je Kachel) und dann hochskaliert
 KANAELE = ("baseColor", "roughness", "metallic", "height", "normal")
 
 
@@ -24,10 +27,7 @@ KANAELE = ("baseColor", "roughness", "metallic", "height", "normal")
 class SetBericht:
     name: str
     ebenen: int = 0
-    farbe: float = 0.0        # Anteil der Pixel, deren Farbe stimmt (vor der Rest-Ebene)
-    rauheit: float = 0.0
-    rest: float = 0.0         # Anteil der Fläche, die die Rest-Ebene übernimmt
-    ende: float = 0.0         # Übereinstimmung am Schluss
+    ende: float = 0.0         # Anteil der Fläche, die am Schluss aussieht wie in Painter
     hinweise: list = field(default_factory=list)
     fehler: str | None = None
 
@@ -44,12 +44,26 @@ class Bericht:
             if s.fehler:
                 z.append("✗ " + tr("%s: nur als fertiges Bild übernommen (%s)") % (s.name, s.fehler))
                 continue
-            z.append(("✓ " if s.rest < 0.02 else "• ") + tr("%s: %d Ebenen, Farbe %.1f %% / Rauheit %.1f %% nachgebaut%s, Ergebnis %.1f %% gleich") % (
-                s.name, s.ebenen, s.farbe * 100, s.rauheit * 100,
-                tr(", Rest-Ebene deckt %.1f %%") % (s.rest * 100) if s.rest > 0 else "", s.ende * 100))
+            z.append(("✓ " if s.ende >= 0.98 else "• ") + tr("%s: %d Ebenen, %.1f %% wie in Painter") % (
+                s.name, s.ebenen, s.ende * 100))
             for h in s.hinweise:
                 z.append("    – " + h)
         return "\n".join(z)
+
+
+def _bildquellen(n):
+    """Kanäle einer Ebene, die ein eingebettetes Bild füllt: {Kanal: (Füllschritt, Bildadresse)}."""
+    if n.get("art") != "fuellung":
+        return {}
+    out = {}
+    for ch, src in (n.get("q") or {}).items():
+        if not src or src[0] != "b":
+            continue
+        for a in ((n.get("roh") or {}).get("actions") or {}).get("items", []) or []:
+            if a and a.get("__class") == "DataActionFill" and src[1] in str(a.get("sources")):
+                out[ch] = (a, src[1])
+                break
+    return out
 
 
 def _dehnen(m, n=1):
@@ -209,20 +223,13 @@ class Umwandler:
                     continue
                 arbeit.append((mat, ts))
             for i, (mat, ts) in enumerate(arbeit):
-                self.melden(tr("Ebenen nachbauen: %s") % mat.name, 0.06 + 0.6 * i / len(arbeit))
+                self.melden(tr("Ebenen nachbauen: %s") % mat.name, 0.06 + 0.84 * i / len(arbeit))
                 sb = SetBericht(mat.name)
                 self.bericht.sets.append(sb)
                 if not self.wahl:
                     self._painter_aufloesung(mat, ts, sb)
                 self._set_bauen(mat, ts, sb)
-            self.melden(tr("Mit Substance vergleichen"), 0.68)
-            for i, (mat, ts) in enumerate(arbeit):
-                sb = next(s for s in self.bericht.sets if s.name == mat.name)
-                if sb.fehler:
-                    continue
-                self.melden(tr("Vergleichen: %s") % mat.name, 0.68 + 0.2 * i / len(arbeit))
-                self._rest_ebene(mat, ts, sb)
-            self.melden(tr("Schlussprüfung"), 0.9)
+            self.melden(tr("Mit Substance vergleichen"), 0.9)
             for mat, ts in arbeit:
                 sb = next(s for s in self.bericht.sets if s.name == mat.name)
                 if not sb.fehler:
@@ -344,26 +351,16 @@ class Umwandler:
         if self.fehlende_kacheln:
             sb.hinweise.append(tr("Für Kachel %s hat Painter kein fertiges Ergebnis gespeichert")
                                % ", ".join(map(str, self.fehlende_kacheln)))
-        nodes = [zl.knoten(it) for it in mat.stapel]
+        if not hasattr(self, "anker"):
+            self.anker = zl.anker_sammeln(self.spp.materialien)
+        nodes = [zl.knoten(it, self.anker) for it in mat.stapel]
         angelegt = []
         try:
             if "baseColor" not in E:
                 raise ValueError(tr("Painter hat kein fertiges Ergebnis gespeichert"))
-            F = zl.lin(E["baseColor"].astype(np.float32) / 255.0)
-            Fr = E["roughness"].astype(np.float32) / 255.0 if "roughness" in E else None
-            self.knoten_aktuell = nodes
-            bilder = self._bilder_pruefen(nodes, F, self.abdeckung[ts])
-            masken, rest, frei = zl.zerlegen(nodes, F, Fr)
-            leer = self.leer.get(ts)
-            if leer is not None:
-                # wo Painter keine Farbe hat, trägt auch keine Farbebene etwas bei
-                rest[leer] = 0
-                for z, m in masken.values():
-                    if "baseColor" in z.get("q", {}):
-                        m[leer] = 0
-            for z, m in masken.values():
-                z["maskenbild"] = m
-            self._bildebenen(bilder, E, F, rest, frei, self.abdeckung[ts])
+            # Masken: Painter speichert sie als Malschritte (Füllklicks, Pinselstriche, Radierer); daraus wird
+            # je Ebene die gemalte Form ausgerechnet.
+            self._masken(nodes, mat_index, raster, sb)
             # Relief (Höhe/Normal) aus dem Ergebnis ganz unten, falls vorhanden
             relief = None
             h = E.get("height")
@@ -387,13 +384,14 @@ class Umwandler:
             for a in vorher:
                 tc("layer.remove", layer=a)
             for nd in zl.alle(nodes):
-                for h_ in nd["hinweise"]:
-                    sb.hinweise.append("%s: %s" % (nd["name"], h_))
+                eigene = list(dict.fromkeys(nd["hinweise"]))  # ohne Wiederholungen
+                if eigene:
+                    zeile = "%s: %s" % (nd["name"], "; ".join(eigene))
+                    if zeile not in sb.hinweise:
+                        sb.hinweise.append(zeile)
             sb.ebenen = sum(1 for _ in zl.alle(nodes)) + (2 if relief else 1)
-            if self._deckkraft(mat, ts, raster):
+            if self._deckkraft(mat, ts, raster, mat_index, sb):
                 sb.ebenen += 1
-                sb.hinweise.append(tr("Deckkraft aus dem Painter-Kanal „Alpha“/„Opacity“ in „%s“ (oberste Ebene)")
-                                   % tr("Deckkraft aus Substance"))
         except InterruptedError:
             raise
         except Exception as e:
@@ -408,12 +406,96 @@ class Umwandler:
             except Exception as e2:
                 sb.fehler += "; " + tr("auch das fertige Bild ging nicht: %s") % e2
 
-    def _deckkraft(self, mat, ts, raster):
-        """Ein eigener Painter-Kanal "Alpha"/"Opacity" (z. B. durchsichtige Linsen, die erst der Shader im Spiel
-        auswertet) wird in TextureCraft zum Deckkraft-Kanal, als oberste Ebene mit Painters fertigem Ergebnis."""
+    def _masken(self, nodes, mat_index, raster, sb):
+        """Jeder Ebene mit Maske ihre Form aus Painters Malschritten geben (``maskenbild``)."""
+        mit = [n for n in zl.alle(nodes) if n["hatMaske"] or _bildquellen(n)]
+        if not mit:
+            return
+        Rm = min(raster.R, MASKEN_AUFLOESUNG)
+        atlas = Atlas(self.spp.meshes, mat_index, Raster(raster.kacheln, Rm))
+        nb = Nachbau(atlas)
+        groesse = (raster.nu * raster.R, raster.nv * raster.R)
+
+        def hoch(b):
+            if Rm == raster.R:
+                return b
+            return np.asarray(Image.fromarray(np.ascontiguousarray(b, np.float32), "F").resize(groesse, Image.BILINEAR))
+
+        for i, n in enumerate(mit):
+            self.melden(tr("Masken: %s – %s") % (sb.name, n["name"]))
+            m = None
+            if n["hatMaske"]:
+                m, hinweise = nb.maske(n["roh"])
+                n["hinweise"].extend(hinweise)
+            # eingebettete Bilder dorthin legen, wo Painter sie zeigt; wo das Bild durchsichtig ist, liegt die Ebene nicht
+            alpha = None
+            gelegt = {}
+            for ch, (fuellung, adr) in _bildquellen(n).items():
+                rgba = self.spp.bild(adr)
+                if rgba is None:
+                    continue
+                schluessel = (id(fuellung), adr)
+                if schluessel not in gelegt:
+                    b, hinweise = nb.bild(fuellung, rgba)
+                    n["hinweise"].extend(hinweise)
+                    gelegt[schluessel] = np.stack([hoch(b[..., k]) for k in range(4)], -1)
+                b = gelegt[schluessel]
+                farbe = (np.clip(b[..., :3], 0, 1) * 255 + 0.5).astype(np.uint8)
+                if ch != "baseColor":
+                    farbe = np.asarray(Image.fromarray(farbe, "RGB").convert("L"))
+                n.setdefault("platziert", {})[ch] = farbe
+                if alpha is None or ch == "baseColor":
+                    alpha = b[..., 3]
+            if m is not None:
+                m = hoch(m)
+            if alpha is not None:
+                m = alpha if m is None else m * alpha
+            if m is not None:
+                n["maskenbild"] = np.clip(m, 0, 1)
+
+    def _rueckseiten(self, mat_index, raster):
+        """Atlas 0/1: 0 auf den UVs der Flächen, die man nur von hinten sieht (Painter zeigt sie nicht).
+        None, wenn es keine gibt."""
+        if getattr(self, "szene", None) is None:
+            self.szene = Szene(self.spp.meshes)
+        R = raster.R
+        weg = []
+        for mi, m in enumerate(self.spp.meshes):
+            if m.material != mat_index:
+                continue
+            w = self.szene.unsichtbar(mi)
+            if w.any():
+                weg.append((m, w))
+        if not weg:
+            return None
+        img = Image.new("L", (raster.nu * R, raster.nv * R), 255)
+        d = ImageDraw.Draw(img)
+        lo, hi = np.array([np.inf, np.inf]), np.array([-np.inf, -np.inf])
+        for m, w in weg:
+            uv = np.c_[m.UV[:, 0] * R, (raster.nv - m.UV[:, 1]) * R]
+            for f in m.F[w]:
+                d.polygon([tuple(uv[i]) for i in f], fill=0)
+            lo = np.minimum(lo, uv[np.unique(m.F[w])].min(0))
+            hi = np.maximum(hi, uv[np.unique(m.F[w])].max(0))
+        # Teilen sich sichtbare Flächen dieselben UVs (gespiegelt), bleiben sie sichtbar
+        for mi, m in enumerate(self.spp.meshes):
+            if m.material != mat_index:
+                continue
+            w = next((w for mm, w in weg if mm is m), np.zeros(len(m.F), bool))
+            uv = np.c_[m.UV[:, 0] * R, (raster.nv - m.UV[:, 1]) * R]
+            t = uv[m.F]
+            im = (~w) & (t.max(1) >= lo).all(1) & (t.min(1) <= hi).all(1)
+            for f in m.F[im]:
+                d.polygon([tuple(uv[i]) for i in f], fill=255)
+        a = np.asarray(img).astype(np.float32) / 255.0
+        return a if (a < 0.5).any() else None
+
+    def _deckkraft(self, mat, ts, raster, mat_index, sb):
+        """Deckkraft-Kanal in TextureCraft, als oberste Ebene, aus zwei Quellen:
+        - ein eigener Painter-Kanal "Alpha"/"Opacity" (z. B. durchsichtige Linsen, die erst der Shader im Spiel
+          auswertet), mit Painters fertigem Ergebnis;
+        - Flächen, die man nur von hinten sieht: Painter zeichnet keine Rückseiten, TextureCraft schon."""
         je = self.spp.nutzerkanal(mat, ("alpha", "opacity", "transparency", "deckkraft"))
-        if not je:
-            return False
         R = raster.R
         a = np.ones((raster.nv * R, raster.nu * R), np.float32)
         for (u, v), w in je.items():
@@ -422,6 +504,20 @@ class Umwandler:
                 if w.shape != (R, R):
                     w = np.asarray(Image.fromarray(w, "F").resize((R, R), Image.BILINEAR))
                 a[raster.feld(u, v)] = w
+        try:
+            rs = self._rueckseiten(mat_index, raster)
+        except Exception:
+            rs = None  # die Ansicht ist nur Kosmetik, daran soll keine Umwandlung scheitern
+        if not je and rs is None:
+            return False
+        if rs is not None:
+            a = a * rs
+        name = tr("Deckkraft aus Substance") if je else tr("Rückseiten ausblenden (wie Painter)")
+        if je:
+            sb.hinweise.append(tr("Deckkraft aus dem Painter-Kanal „Alpha“/„Opacity“ in „%s“ (oberste Ebene)") % name)
+        if rs is not None:
+            sb.hinweise.append(tr("Flächen, die man nur von hinten sieht, sind in „%s“ durchsichtig: Painter zeigt "
+                                  "sie nicht, TextureCraft schon") % name)
         tc = self.tc
         try:
             tc("textureSet.channel.add", ts=ts, channel="opacity")
@@ -430,7 +526,7 @@ class Umwandler:
         oben = tc.raw("session.inspect")["layers"]
         if oben:
             tc("layer.select", layer=oben[0]["id"])
-        lid = tc("layer.add.fill", name=tr("Deckkraft aus Substance"))["layer"]
+        lid = tc("layer.add.fill", name=name)["layer"]
         for ch in KANAELE:
             tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
         bild = self._png("deckkraft_%d.png" % lid, (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8), "L")
@@ -439,73 +535,6 @@ class Umwandler:
         if oben and oben[0]["id"] != lid:
             tc("layer.move", layer=lid, above=oben[0]["id"])
         return True
-
-    def _bilder_pruefen(self, nodes, F, cov):
-        """Sichtbare Bild-Ebenen suchen. Eine ohne Maske, deren Bild nicht 1:1 auf den UVs liegt (in Painter
-        verschoben, skaliert oder projiziert), bekommt ``platzbild`` und zählt bei der Rückrechnung nicht mit."""
-        R = self.R
-        bilder = []
-
-        def gehen(ns, an):
-            for n in ns:
-                s = an and n["sichtbar"]
-                if n["art"] == "gruppe":
-                    gehen(n["kinder"], s)
-                elif s and n["q"].get("baseColor", ("",))[0] == "b":
-                    bilder.append(n)
-        gehen(nodes, True)
-        for n in bilder:
-            a = self.spp.bild(n["q"]["baseColor"][1])
-            if a is None:
-                n["hinweise"].append(tr("Bild fehlt in der Datei"))
-                n["platzbild"] = True
-                continue
-            a = _groesse(a, R, Image.BILINEAR)
-            a = np.tile(a, (self.ras.nv, self.ras.nu, 1))
-            n["_alpha"] = (a[..., 3] > 127) & cov
-            n["_gleich"] = (np.linalg.norm(F - zl.lin(a[..., :3].astype(np.float32) / 255.0), axis=-1) < 0.03) & n["_alpha"]
-            if not n["hatMaske"] and n["_gleich"].sum() < 0.5 * max(n["_alpha"].sum(), 1):
-                n["platzbild"] = True
-        return bilder
-
-    def _bildebenen(self, bilder, E, F, rest, frei, cov):
-        """Masken für Bild-Ebenen. Liegt ein Bild nicht 1:1 auf den UVs, bekommt die oberste solche Ebene
-        das, was keine Farbebene erklärt, als platziertes Bild mit Maske."""
-        unerklaert = ~(rest < zl.TOLERANZ) & cov
-        # Liegt eine sichtbare Prozedur im Set, ist "unerklärt" nicht nur das Bild: dann nicht platzieren
-        prozedur = False
-
-        def gehen(ns, an):
-            nonlocal prozedur
-            for n in ns:
-                s = an and n["sichtbar"]
-                if n["art"] == "gruppe":
-                    gehen(n["kinder"], s)
-                elif s and n.get("fremd"):
-                    prozedur = True
-        gehen(self.knoten_aktuell, True)
-        platzieren = []
-        for n in bilder:
-            if n.get("platzbild"):
-                platzieren.append(n)
-            elif n["hatMaske"] and n.get("maskenbild") is None:
-                treffer = n["_gleich"] & unerklaert
-                if treffer.sum() > 0.0005 * max(cov.sum(), 1):
-                    n["maskenbild"] = treffer.astype(np.float32)
-                else:
-                    platzieren.append(n)
-            n.pop("_gleich", None)
-            n.pop("_alpha", None)
-        for i, n in enumerate(reversed(platzieren)):  # oberste zuerst
-            m = _dehnen(_oeffnen(unerklaert), 1) & cov
-            if frei or prozedur or i > 0 or not m.any() or self.spp.bild(n["q"]["baseColor"][1]) is None:
-                n["sichtbar"] = False
-                n["hinweise"].append(tr("ausgeblendet: Bild liegt in Painter verschoben oder projiziert auf dem Modell, "
-                                        "das Aussehen kommt aus der Rest-Ebene"))
-                continue
-            n["platziert"] = E["baseColor"]
-            n["maskenbild"] = m.astype(np.float32)
-            n["hinweise"].append(tr("Bild liegt in Painter verschoben oder projiziert: so übernommen, wie es auf dem Modell liegt (mit Maske)"))
 
     def _anlegen(self, n, unter, eltern, vorher):
         """Knoten n anlegen; unter = Geschwister darunter, eltern = Gruppe. Gibt die neue Ebenen-ID zurück."""
@@ -553,9 +582,11 @@ class Umwandler:
             for ch in KANAELE:
                 src = q.get(ch)
                 try:
-                    if ch == "baseColor" and n.get("platziert") is not None:
-                        tc("layer.fill.set", layer=lid, channel=ch,
-                           image=self._png("platziert_%d.png" % lid, n["platziert"], "RGB"))
+                    gelegt = (n.get("platziert") or {}).get(ch)
+                    if gelegt is not None:
+                        extra = {"normalFormat": "openGl"} if ch == "normal" else {}
+                        tc("layer.fill.set", layer=lid, channel=ch, image=self._png(
+                            "bild_%d_%s.png" % (lid, ch), gelegt, "RGB" if gelegt.ndim == 3 else "L"), **extra)
                         self._ueber_kacheln(layer=lid)
                         continue
                     if src and src[0] == "b":
@@ -682,22 +713,15 @@ class Umwandler:
                 if ch == "roughness":
                     ra = 1 - d[cov].mean() if cov.any() else 1.0
         abw &= cov
+        prob = os.environ.get("SPP_ZU_TCRAFT_PRUEFBILDER")  # nur zur Entwicklung: Vergleichsbilder ablegen
+        if prob and farbe is not None and "baseColor" in E:
+            os.makedirs(prob, exist_ok=True)
+            n = _dateiname(mat.name)
+            Image.fromarray(np.concatenate([E["baseColor"], farbe], 1)).save(os.path.join(prob, n + "_painter_tc.png"))
+            Image.fromarray((abw * 255).astype(np.uint8)).save(os.path.join(prob, n + "_abweichung.png"))
         shutil.rmtree(os.path.join(self.ordner, ordner), ignore_errors=True)
         gesamt = 1 - abw[cov].mean() if cov.any() else 1.0
         return abw, fa, gesamt, ra
-
-    def _rest_ebene(self, mat, ts, sb):
-        self.ras = self.raster[ts]
-        self.R = self.ras.R
-        abw, fa, gesamt, ra = self._vergleich(mat, ts)
-        sb.farbe, sb.rauheit = fa, ra
-        if not abw.any():
-            return
-        maske = _dehnen(abw, 2) & _dehnen(self.abdeckung[ts], 2)
-        cov = self.abdeckung[ts]
-        sb.rest = float((maske & cov).sum() / max(cov.sum(), 1))
-        self._fertigbild(ts, self.ergebnisse[ts], [], name=tr("Rest aus Substance (nicht nachbaubar)"), maske=maske)
-        sb.ebenen += 1
 
 
 def umwandeln(spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None) -> Bericht:

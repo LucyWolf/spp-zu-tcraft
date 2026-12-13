@@ -164,8 +164,7 @@ class Fenster(QMainWindow):
         self.bericht.setReadOnly(True)
         self.bericht.setFont(QFont("monospace"))
         self.bericht.setPlaceholderText(tr(
-            "Was nicht als eigene Ebene geht (Substance-Prozeduren, Pinselstriche mit Mustern, projizierte Bilder), "
-            "liegt als „Rest aus Substance“ ganz oben, damit alles aussieht wie in Painter."))
+            "Jede Ebene bekommt ihre gemalte Form als Maske, so wie du sie in Painter angelegt hast."))
         lay.addWidget(self.bericht, 1)
 
         zeile = QHBoxLayout()

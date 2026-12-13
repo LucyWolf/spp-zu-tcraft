@@ -28,7 +28,43 @@ def srgb(x):
 
 # ---------------------------------------------------------------- Painter-Ebenen -> Knoten
 
-def _quellen(it):
+def anker_sammeln(materialien):
+    """{uid: Ebene} aller Anker. Ein Anker merkt sich den Inhalt seiner Ebene; andere Ebenen holen sich über
+    eine Referenz von dort ihre Farbe (z. B. Farbpaletten-Ebenen wie "Color Rose red")."""
+    anker = {}
+
+    def geh(items):
+        for it in items or []:
+            if not it:
+                continue
+            for a in (it.get("actions") or {}).get("items", []) or []:
+                if a and a.get("__class") == "DataActionAnchor" and a.get("uid") is not None:
+                    anker[a["uid"]] = it
+            if it.get("__class") == "DataLayerGroup":
+                geh((it.get("subStack") or {}).get("items"))
+    for m in materialien:
+        geh(m.stapel)
+    return anker
+
+
+def _stufen(wert, lv):
+    """Painters Tonwertkorrektur einer Referenz auf einen einheitlichen Wert anwenden."""
+    if not lv:
+        return wert
+    out = []
+    for i, x in enumerate(wert):
+        k = min(i, 2)
+        i0 = float((lv.get("inputMinimum") or [0, 0, 0])[k])
+        i1 = float((lv.get("inputMaximum") or [1, 1, 1])[k])
+        o0 = float((lv.get("outputMinimum") or [0, 0, 0])[k])
+        o1 = float((lv.get("outputMaximum") or [1, 1, 1])[k])
+        g = float((lv.get("gamma") or [1, 1, 1])[k]) or 1.0
+        t = min(max((x - i0) / max(i1 - i0, 1e-6), 0.0), 1.0) ** (1 / g)
+        out.append(o0 + (o1 - o0) * t)
+    return out
+
+
+def _quellen(it, anker=None, tiefe=0):
     """Je Kanal: ("u", Wert) einheitlich, ("b", Bildadresse) Bild, ("p", Klasse) nicht übertragbar."""
     q = {}
     for a in (it.get("actions") or {}).get("items", []) or []:
@@ -47,6 +83,15 @@ def _quellen(it):
                 elif c == "DataSourceBitmap":
                     adr = _bild_adresse(s)
                     q[ch] = ("b", adr) if adr else ("p", c)
+                elif c == "DataSourceReference" and anker and tiefe < 8:
+                    ziel = anker.get(((s.get("reference") or {}).get("source")))
+                    zq = _quellen(ziel, anker, tiefe + 1).get(ch) if ziel is not None else None
+                    if zq and zq[0] == "u":
+                        q[ch] = ("u", _stufen(zq[1], s.get("levels")))
+                    elif zq:
+                        q[ch] = zq
+                    else:
+                        q[ch] = ("p", c)
                 else:
                     q[ch] = ("p", c)
     return q
@@ -83,16 +128,16 @@ def _mischung(it):
     return out
 
 
-def knoten(it):
+def knoten(it, anker=None):
     n = {"name": it.get("label") or "Ebene", "sichtbar": bool(it.get("enabled", True)),
          "hatMaske": it.get("maskActions") is not None, "maske": None,
-         "klasse": it.get("__class"), "hinweise": []}
+         "klasse": it.get("__class"), "hinweise": [], "roh": it}
     if it.get("__class") == "DataLayerGroup":
         n["art"] = "gruppe"
-        n["kinder"] = [knoten(c) for c in ((it.get("subStack") or {}).get("items") or [])]
+        n["kinder"] = [knoten(c, anker) for c in ((it.get("subStack") or {}).get("items") or [])]
     else:
         n["art"] = "fuellung"
-        n["q"] = _quellen(it)
+        n["q"] = _quellen(it, anker)
         n["mix"] = _mischung(it)
         hatte = bool(n["mix"])
         for ch, (mode, op, roh) in list(n["mix"].items()):
@@ -100,7 +145,9 @@ def knoten(it):
                 n["q"].pop(ch, None)
                 del n["mix"][ch]
         alles_aus = hatte and not n["mix"]  # wirkt auf keinen Kanal (z. B. reine Datenebene eines Smart Materials)
-        acts = [a.get("__class") for a in ((it.get("actions") or {}).get("items") or []) if a]
+        # Anker sind nur Merkpunkte für Referenzen, kein Inhalt
+        acts = [a.get("__class") for a in ((it.get("actions") or {}).get("items") or [])
+                if a and a.get("__class") != "DataActionAnchor"]
         n["fremd"] = not alles_aus and (any(a != "DataActionFill" for a in acts) or any(v[0] == "p" for v in n["q"].values()))
         if n["fremd"] and any(a != "DataActionFill" for a in acts):
             n["hinweise"].append(tr("enthält Pinselstriche oder Effekte, die nicht übertragen werden"))
@@ -109,7 +156,7 @@ def knoten(it):
             if k == "p":
                 fremd.setdefault(v.replace("DataSource", ""), []).append(ch)
         for art, chs in fremd.items():
-            n["hinweise"].append(tr("%s (%s) gibt es in TextureCraft nicht, Aussehen kommt aus der Rest-Ebene")
+            n["hinweise"].append(tr("%s (%s) gibt es in TextureCraft nicht, dieser Kanal bleibt leer")
                                  % ({"Procedural": tr("Substance-Prozedur")}.get(art, art), ", ".join(chs)))
         for ch, (mode, op, roh) in n["mix"].items():
             if roh not in MISCHMODUS:

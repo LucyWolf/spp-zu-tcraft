@@ -31,46 +31,49 @@ _EN = {
     "Wird abgebrochen …": "Cancelling …",
     "Fertig. Das Projekt lässt sich jetzt in TextureCraft öffnen.":
         "Done. The project can now be opened in TextureCraft.",
-    "Was nicht als eigene Ebene geht (Substance-Prozeduren, Pinselstriche mit Mustern, projizierte Bilder), "
-    "liegt als „Rest aus Substance“ ganz oben, damit alles aussieht wie in Painter.":
-        "Anything that cannot become its own layer (Substance procedurals, patterned brush strokes, projected "
-        "images) sits on top as “Rest from Substance”, so everything looks the way it did in Painter.",
+    "Jede Ebene bekommt ihre gemalte Form als Maske, so wie du sie in Painter angelegt hast.":
+        "Every layer gets its painted shape as a mask, the way you made it in Painter.",
     # Ablauf
     "Lese %s": "Reading %s",
     "Modell vorbereiten": "Preparing the mesh",
     "TextureCraft starten": "Starting TextureCraft",
     "Ebenen nachbauen: %s": "Rebuilding layers: %s",
     "Mit Substance vergleichen": "Comparing with Substance",
-    "Vergleichen: %s": "Comparing: %s",
-    "Schlussprüfung": "Final check",
+    "Masken: %s – %s": "Masks: %s – %s",
     "Speichern": "Saving",
     "Fertig": "Done",
     # Bericht
     "Gespeichert: %s (%.0f s)": "Saved: %s (%.0f s)",
     "%s: nur als fertiges Bild übernommen (%s)": "%s: taken over as a finished image only (%s)",
-    "%s: %d Ebenen, Farbe %.1f %% / Rauheit %.1f %% nachgebaut%s, Ergebnis %.1f %% gleich":
-        "%s: %d layers, colour %.1f %% / roughness %.1f %% rebuilt%s, result %.1f %% identical",
-    ", Rest-Ebene deckt %.1f %%": ", rest layer covers %.1f %%",
+    "%s: %d Ebenen, %.1f %% wie in Painter": "%s: %d layers, %.1f %% as in Painter",
     "kein passender Modellteil": "no matching mesh part",
     "Höhe/Normal als fertiges Bild in „%s“ (unterste Ebene)": "Height/normal as a finished image in “%s” (bottom layer)",
     "enthält Pinselstriche oder Effekte, die nicht übertragen werden":
         "contains brush strokes or effects that are not carried over",
-    "%s (%s) gibt es in TextureCraft nicht, Aussehen kommt aus der Rest-Ebene":
-        "%s (%s) does not exist in TextureCraft, its look comes from the rest layer",
+    "%s (%s) gibt es in TextureCraft nicht, dieser Kanal bleibt leer":
+        "%s (%s) does not exist in TextureCraft, this channel stays empty",
+    "Maskenfilter „%s“ nicht übernommen": "mask filter “%s” not taken over",
+    "Maskenfüllung „%s“ nicht übernommen": "mask fill “%s” not taken over",
+    "Maskenschritt %s nicht übernommen": "mask step %s not taken over",
+    "Maskenschritt %s fehlgeschlagen: %s": "mask step %s failed: %s",
+    "Verwischen nicht übernommen": "smudge not taken over",
+    "Pinsel malt mit einem Muster, als volle Fläche übernommen": "brush paints with a pattern, taken over as a solid area",
+    "Pinsel malt mit einer Substance-Prozedur, diese Striche fehlen": "brush paints with a Substance procedural, these strokes are missing",
+    "kein Modellteil für dieses Texture Set": "no mesh part for this texture set",
+    "Bildprojektion %s nicht übernommen, über die UVs gelegt": "image projection %s not taken over, laid over the UVs",
+    "Drehung des Bildes nicht übernommen": "image rotation not taken over",
     "Substance-Prozedur": "Substance procedural",
     "Mischmodus %s (%s) unbekannt, als Normal übernommen": "Blend mode %s (%s) unknown, taken over as Normal",
     "Bild fehlt in der Datei": "image missing from the file",
-    "ausgeblendet: Bild liegt in Painter verschoben oder projiziert auf dem Modell, das Aussehen kommt aus der Rest-Ebene":
-        "hidden: the image is offset or projected onto the mesh in Painter, its look comes from the rest layer",
-    "Bild liegt in Painter verschoben oder projiziert: so übernommen, wie es auf dem Modell liegt (mit Maske)":
-        "the image is offset or projected in Painter: taken over the way it lies on the mesh (with a mask)",
     "Painter hat kein fertiges Ergebnis gespeichert": "Painter saved no finished result",
     "UV-Kacheln: %s": "UV tiles: %s",
     "Deckkraft aus Substance": "Opacity from Substance",
+    "Rückseiten ausblenden (wie Painter)": "Hide back faces (as in Painter)",
+    "Flächen, die man nur von hinten sieht, sind in „%s“ durchsichtig: Painter zeigt sie nicht, TextureCraft schon":
+        "Faces that can only be seen from behind are transparent in “%s”: Painter does not show them, TextureCraft does",
     "Deckkraft aus dem Painter-Kanal „Alpha“/„Opacity“ in „%s“ (oberste Ebene)":
         "Opacity from the Painter channel “Alpha”/“Opacity” in “%s” (top layer)",
     "Für Kachel %s hat Painter kein fertiges Ergebnis gespeichert": "Painter saved no finished result for tile %s",
-    "Rest aus Substance (nicht nachbaubar)": "Rest from Substance (cannot be rebuilt)",
     "Relief aus Substance": "Relief from Substance",
     "Grundwerte aus Substance": "Defaults from Substance",
     "Fertig aus Substance": "Finished from Substance",

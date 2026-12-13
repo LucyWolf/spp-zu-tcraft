@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.10
+
+**Masken aus deinen Malschritten statt zurückgerechnet, keine Rest-Ebene mehr.** Bisher wurden Masken aus Painters fertigem Bild erraten. Was nicht passte, landete in einer Rest-Ebene, die einfach das fertige Bild enthielt. Damit sah das Projekt zwar aus wie in Painter, aber die Ebenen hatten nicht die Formen, die du gemalt hast, und weiterarbeiten ließ sich daran kaum. Painter speichert eine Maske als Folge von Schritten: Polygon-Füllklicks (Dreieck, Vieleck, Teil, UV-Insel), Pinsel- und Radierstriche mit Punkten, Größe und Kamera, Maskenfüllungen, Tonwerte, Weichzeichnen und Abstand zum UV-Rand. Diese Schritte werden jetzt nachgespielt, wie Painter es beim Öffnen tut. Dabei gelten Symmetrie, Rückseiten (Painter malt nicht auf Flächen, die man von hinten sieht) und Verdeckung. Jede Ebene bekommt so ihre eigene gemalte Form als Bitmap-Maske, die Rest-Ebene fällt weg.
+*Masks are replayed from the steps you painted them with (fills, brush and eraser strokes, levels, blur …) instead of being guessed from the result; there is no rest layer any more.*
+
+**Eingebettete Bilder liegen dort, wo Painter sie zeigt.** Ein Bild in einer Füllebene ging bisher ungeschoben über die ganze UV-Fläche, und durchsichtige Stellen wurden in TextureCraft schwarz. Ein Tattoo-Bild machte so ein ganzes Set schwarz. Jetzt wird das Bild wie in Painter platziert: über die UVs mit Skalierung, Verschiebung und ohne Wiederholung, oder mit Painters Ebenen-Projektion aus einer Box (Lage, Drehung, Größe, nur zur Box gewandte Flächen). Wo das Bild durchsichtig ist, liegt die Ebene nicht.
+*Embedded images are placed as in Painter (UV scale/offset, planar projection); their transparency becomes the layer's mask.*
+
+**Pinsel mit Substance-Muster.** Ein Strich, dessen Farbe eine Substance-Prozedur liefert (z. B. ein Fell-Pinsel), lässt sich außerhalb von Painter nicht nachrechnen. Als volle Fläche deckte er ganze Teile zu. Diese Striche fehlen jetzt und stehen im Bericht.
+*Strokes painted with a Substance procedural (e.g. a fur brush) are left out and named in the report instead of covering everything.*
+
+**Farben aus Paletten-Ebenen.** Verweist eine Ebene auf die Farbe einer anderen (Painters Referenz-Quelle, z. B. aus einer Farbpalette), wird diese Farbe samt Tonwerten übernommen, statt den Kanal leer zu lassen.
+*Colours referenced from palette layers are carried over.*
+
 ## 1.0.9
 
 **Rest-Ebene enthielt die ganze Textur.** Das Bild der Ebene „Rest aus Substance“ war Painters komplettes Endergebnis; erst die Maske schnitt es auf die Rest-Stellen zu. Im Bild stand dadurch auch alles, was längst als echte Ebene nachgebaut ist – verwirrend und beim Bearbeiten oder Abschalten der Maske falsch. Jetzt enthält das Bild nur noch die Stellen, die die Rest-Ebene übernimmt (mit 2 Pixeln Rand); der Rest ist durchsichtig. Das Aussehen ändert sich nicht.

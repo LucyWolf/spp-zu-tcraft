@@ -26,14 +26,13 @@ Windows: SmartScreen warns about unsigned programs – “More info → Run anyw
 
 ## How it works
 
-Painter stores masks mostly as brush strokes on the 3D model, plus procedurals that only Substance can compute. Replaying those outside Painter is never exact. Instead, the tool works backwards from Painter's **finished result**, which every `.spp` contains:
+Painter does not store a mask as an image. It stores the **steps** you made it with: where you clicked with the polygon fill (triangle, polygon, mesh or UV island), each brush stroke with its points, brush size and camera, and each eraser stroke. The tool replays those steps itself, onto the UVs, the same way Painter does when it opens the file:
 
-1. The layer stack is read and rebuilt in TextureCraft as fill layers with the same colours, roughness and metallic values.
-2. For every pixel it works out which layers produce the finished colour and roughness, and to what degree. That becomes the **masks**, as editable bitmap masks.
-3. TextureCraft renders the rebuilt project, and the tool compares it with Painter's result pixel by pixel.
-4. Anything that still differs (Substance procedurals, patterned strokes, images that are projected or offset in Painter) is taken over as a finished image in a top layer, **“Rest from Substance”**, masked to exactly those spots. So the project looks the way it did in Painter, and everything else stays editable. Hide or delete that layer once you have rebuilt those parts yourself.
+1. The layer stack is read and rebuilt in TextureCraft as fill layers with the same names, order, groups, colours, roughness and metallic values.
+2. Every mask is worked out from your steps: the shape you painted, in its own layer, as an editable bitmap mask. Symmetry, back faces (Painter does not paint through to hidden faces) and both 3D and UV-view strokes are taken into account.
+3. TextureCraft renders the project, and the report says per texture set how close it is to Painter's result.
 
-After converting, a report shows per texture set how much was rebuilt as real layers and what the rest layer covers.
+There is no rest layer: what you get are your layers with their shapes.
 
 ## What is carried over
 
@@ -41,12 +40,12 @@ After converting, a report shows per texture set how much was rebuilt as real la
 |---|---|
 | fill layers, groups, order, names, visibility | ✓ the same |
 | uniform colour, roughness, metallic | ✓ as values in the layer |
-| masks (brush strokes, fill masks, generators) | ✓ as bitmap masks, worked out from the result |
+| masks: polygon fills, brush and eraser strokes, uniform mask fills, levels, blur, UV border distance | ✓ as bitmap masks, replayed from your steps |
 | blend modes Normal / Multiply / Overlay, opacity | ✓ |
-| embedded images (UV-mapped) | ✓ as image fill |
-| images that are projected or offset | as the image the way it lies on the mesh, or in the rest layer |
-| Substance procedurals / smart materials, height, normal | as a finished image (rest layer, relief layer at the bottom) |
-| paint layers, effects, filters | in the rest layer |
+| embedded images (over the UVs or projected from a box) | ✓ as image fill, placed as in Painter; transparent parts stay free |
+| smudge and generators inside masks | not carried over (named in the report); the shape is there without that effect |
+| Substance procedurals / smart materials as layer content | the layer and its mask are there, the channel stays empty (named in the report) |
+| height, normal | as a finished image in a relief layer at the bottom |
 
 Resolution: 1024, 2048 (default) or 4096 for all texture sets, or “as in Painter” (each set and UV tile gets the size it has there, up to 4096). TextureCraft keeps every layer of a set in GPU memory: a set with many layers at 4096 can need more than 12 GB and then fails with “Not enough GPU memory”.
 
@@ -92,14 +91,13 @@ Windows: SmartScreen warnt bei unsignierten Programmen – „Weitere Informatio
 
 ## So funktioniert es
 
-Painter speichert Masken meist als Pinselstriche auf dem 3D-Modell, dazu Prozeduren, die nur Substance berechnen kann. Das außerhalb von Painter nachzuspielen, wird nie genau. Stattdessen rechnet das Tool vom **fertigen Ergebnis** rückwärts, das in jeder `.spp` steckt:
+Painter speichert eine Maske nicht als Bild, sondern die **Schritte**, mit denen du sie gemalt hast: wo du mit der Polygon-Füllung geklickt hast (Dreieck, Vieleck, Teil oder UV-Insel), jeden Pinselstrich mit seinen Punkten, Pinselgröße und Kamera, und jeden Radierstrich. Das Tool spielt diese Schritte selbst auf die UVs ab, genauso wie Painter beim Öffnen der Datei:
 
-1. Der Ebenenaufbau wird gelesen und in TextureCraft als Füllebenen mit denselben Farben, Rauheits- und Metallwerten nachgebaut.
-2. Für jedes Pixel wird ausgerechnet, welche Ebenen die fertige Farbe und Rauheit ergeben, und zu welchem Anteil. Daraus werden die **Masken**, als bearbeitbare Bitmap-Masken.
-3. TextureCraft rechnet das nachgebaute Projekt, und das Tool vergleicht es Pixel für Pixel mit Painters Ergebnis.
-4. Was dann noch abweicht (Substance-Prozeduren, Pinselstriche mit Mustern, in Painter projizierte oder verschobene Bilder), kommt als fertiges Bild in eine oberste Ebene **„Rest aus Substance“**, maskiert auf genau diese Stellen. So sieht das Projekt aus wie in Painter, und alles andere bleibt bearbeitbar. Die Ebene ausblenden oder löschen, sobald du diese Stellen selbst nachgebaut hast.
+1. Der Ebenenaufbau wird gelesen und in TextureCraft als Füllebenen nachgebaut, mit denselben Namen, derselben Reihenfolge, denselben Gruppen, Farben, Rauheits- und Metallwerten.
+2. Jede Maske wird aus deinen Schritten ausgerechnet: die Form, die du gemalt hast, in ihrer eigenen Ebene, als bearbeitbare Bitmap-Maske. Symmetrie, Rückseiten (Painter malt nicht durch auf verdeckte Flächen) und Striche in der 3D- wie in der UV-Ansicht werden berücksichtigt.
+3. TextureCraft rechnet das Projekt, und der Bericht zeigt je Texture Set, wie nah es an Painters Ergebnis ist.
 
-Nach dem Umwandeln zeigt ein Bericht je Texture Set, wie viel als echte Ebenen nachgebaut ist und was die Rest-Ebene übernimmt.
+Es gibt keine Rest-Ebene: Du bekommst deine Ebenen mit ihren Formen.
 
 ## Was übernommen wird
 
@@ -107,12 +105,12 @@ Nach dem Umwandeln zeigt ein Bericht je Texture Set, wie viel als echte Ebenen n
 |---|---|
 | Füllebenen, Gruppen, Reihenfolge, Namen, Sichtbarkeit | ✓ genauso |
 | einheitliche Farbe, Rauheit, Metall | ✓ als Werte in der Ebene |
-| Masken (Pinselstriche, Füllmasken, Generatoren) | ✓ als Bitmap-Masken, aus dem Ergebnis berechnet |
+| Masken: Polygon-Füllung, Pinsel- und Radierstriche, einfarbige Maskenfüllung, Tonwerte, Weichzeichnen, Abstand zum UV-Rand | ✓ als Bitmap-Masken, aus deinen Schritten nachgespielt |
 | Mischmodi Normal / Multiplizieren / Überlagern, Deckkraft | ✓ |
-| eingebettete Bilder (über UVs) | ✓ als Bildfüllung |
-| projizierte oder verschobene Bilder | so, wie das Bild auf dem Modell liegt, oder in der Rest-Ebene |
-| Substance-Prozeduren / Smart Materials, Höhe, Normal | als fertiges Bild (Rest-Ebene, Relief-Ebene ganz unten) |
-| Malebenen, Effekte, Filter | in der Rest-Ebene |
+| eingebettete Bilder (über die UVs oder aus einer Box projiziert) | ✓ als Bildfüllung, platziert wie in Painter; durchsichtige Stellen bleiben frei |
+| Verwischen und Generatoren in Masken | nicht übernommen (steht im Bericht); die Form ist da, ohne diesen Effekt |
+| Substance-Prozeduren / Smart Materials als Ebeneninhalt | Ebene und Maske sind da, der Kanal bleibt leer (steht im Bericht) |
+| Höhe, Normal | als fertiges Bild in einer Relief-Ebene ganz unten |
 
 Auflösung: 1024, 2048 (Standard) oder 4096 für alle Texture Sets, oder „wie in Painter“ (jedes Set und jede UV-Kachel bekommt die Größe, die es dort hat, bis 4096). TextureCraft hält alle Ebenen eines Sets im Grafikspeicher: Ein Set mit vielen Ebenen in 4096 kann mehr als 12 GB brauchen und scheitert dann mit „Not enough GPU memory“.
 
