@@ -30,6 +30,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## TextureCraft – how Painter lays brush dabs
+
+How brush strokes are replayed in `spp_zu_tcraft/masken.py` (dabs on the surface under the pen, reach measured along
+the surface with the falloff for surfaces lying off it, culling by the turn from the dab's normal, brush size as a
+diameter in the normalised scene) follows the rules measured and documented in the TextureCraft project's import of
+project files (`crates/paint/src/raster.rs`, `crates/engine/src/import_replay.rs`, `crates/import/src/replay/brush.rs`):
+https://github.com/storytold/texturecraft (pull request 521). The code here was written for this project in Python.
+
+TextureCraft is licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
 ## Libraries in the built program
 
 PySide6 / Qt (LGPL-3.0), NumPy (BSD-3-Clause), h5py (BSD-3-Clause) with HDF5 (BSD-style),

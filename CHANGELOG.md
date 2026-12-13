@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.11
+
+**Pinselstriche malten weit daneben.** Ein Strich wurde bisher als Scheibe auf das Bild der gespeicherten Kamera gelegt und färbte alles, was die Kamera dort sah. Painter malt anders: Jeder Tupfer sitzt auf der Stelle des Modells unter dem Stift und erreicht, was entlang der Oberfläche in seiner Größe liegt, egal was die Kamera sieht. Bei Strichen mit der Kamera nah am oder im Modell (etwa im Mund) wurde die Scheibe riesig und färbte ganze andere Körperteile. Jetzt werden die Tupfer wie in Painter gelegt; der Culling-Winkel des Pinsels gilt gegen die Richtung des Tupfers, die Symmetrie folgt der gespeicherten Spiegel-Matrix. Im Testprojekt stieg der Körper von 73 % auf 98 % wie in Painter.
+*Brush strokes are laid as Painter lays them: dabs on the model, reaching along the surface, instead of a disc on the camera image that painted unrelated body parts.*
+
+**Pinselgröße bei kleinen Texture Sets.** Die Pinselgröße wurde auf die Größe des jeweiligen Texture Sets bezogen. Painter bezieht sie auf die ganze Szene, die es auf Radius 1 bringt. Bei Schwänzen, Ohren und anderen kleinen Teilen waren Striche dadurch zu schmal, bei großen zu breit.
+*Brush size now relates to the whole scene as in Painter, not to the texture set's own size.*
+
+Die Regeln, wie Painter Tupfer legt, stammen aus Messungen im TextureCraft-Projekt (siehe THIRD_PARTY.md).
+*The dab rules come from measurements in the TextureCraft project (see THIRD_PARTY.md).*
+
 ## 1.0.10
 
 **Masken aus deinen Malschritten statt zurückgerechnet, keine Rest-Ebene mehr.** Bisher wurden Masken aus Painters fertigem Bild erraten. Was nicht passte, landete in einer Rest-Ebene, die einfach das fertige Bild enthielt. Damit sah das Projekt zwar aus wie in Painter, aber die Ebenen hatten nicht die Formen, die du gemalt hast, und weiterarbeiten ließ sich daran kaum. Painter speichert eine Maske als Folge von Schritten: Polygon-Füllklicks (Dreieck, Vieleck, Teil, UV-Insel), Pinsel- und Radierstriche mit Punkten, Größe und Kamera, Maskenfüllungen, Tonwerte, Weichzeichnen und Abstand zum UV-Rand. Diese Schritte werden jetzt nachgespielt, wie Painter es beim Öffnen tut. Dabei gelten Symmetrie, Rückseiten (Painter malt nicht auf Flächen, die man von hinten sieht) und Verdeckung. Jede Ebene bekommt so ihre eigene gemalte Form als Bitmap-Maske, die Rest-Ebene fällt weg.

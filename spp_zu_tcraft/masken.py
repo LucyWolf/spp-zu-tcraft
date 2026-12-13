@@ -37,6 +37,19 @@ def _treffer(o, d, A, B, C):
     return np.where(hit, t, np.inf)
 
 
+def _baryzentrisch(q, A, B, C):
+    """Gewichte des Punkts q in einem Dreieck."""
+    v0, v1, v2 = B - A, C - A, q - A
+    d00, d01, d11 = v0 @ v0, v0 @ v1, v1 @ v1
+    d20, d21 = v2 @ v0, v2 @ v1
+    den = d00 * d11 - d01 * d01
+    if abs(den) < 1e-30:
+        return np.array([1 / 3, 1 / 3, 1 / 3])
+    l1 = (d11 * d20 - d01 * d21) / den
+    l2 = (d00 * d21 - d01 * d20) / den
+    return np.array([1 - l1 - l2, l1, l2])
+
+
 class _Bund:
     """Zusammenhang (Union-Find) über Flächen."""
 
@@ -80,7 +93,7 @@ class Atlas:
             UC.append(U[m.F[:, 2]])
             wer.append(np.full(len(m.F), mi))
             if m.N is not None and len(m.N) == len(m.P):
-                nrm.append(m.N[m.F].astype(np.float64).sum(1))
+                nrm.append(m.N[m.F].astype(np.float64))
             else:
                 nrm.append(None)
         if not A:
@@ -95,10 +108,14 @@ class Atlas:
         k = 0
         for x, m_ in zip(nrm, A):
             if x is not None:
-                seite = np.einsum("ij,ij->i", n[k:k + len(m_)], x)
+                seite = np.einsum("ij,ij->i", n[k:k + len(m_)], x.sum(1))
                 n[k:k + len(m_)] *= np.where(seite < 0, -1.0, 1.0)[:, None]
             k += len(m_)
         self.n = n
+        # geglättete Normalen an den Ecken (ohne Punkt-Normalen: die der Fläche)
+        self.ecken_n = np.concatenate([x if x is not None else np.repeat(n_[:, None], 3, 1)
+                                       for x, n_ in zip(nrm, np.split(n, np.cumsum([len(m_) for m_ in A])[:-1]))])
+        self.ecken_n /= np.maximum(np.linalg.norm(self.ecken_n, axis=2, keepdims=True), 1e-12)
         alle = np.concatenate([self.A, self.B, self.C])
         self.diag = float(np.linalg.norm(alle.max(0) - alle.min(0))) or 1.0
         # Flächennummer je Pixel. Liegen Flächen im UV-Raum übereinander (z. B. gespiegelte Hälften), malt
@@ -162,6 +179,13 @@ class Atlas:
         l2[zu] /= s[zu]
         l0 = 1 - l1 - l2
         self.p = (l0[:, None] * self.A[self.f] + l1[:, None] * self.B[self.f] + l2[:, None] * self.C[self.f]).astype(np.float32)
+        # geglättete Normale je Abtastpunkt (in Stücken, damit große Sets wenig Speicher brauchen)
+        self.sn = np.empty((len(self.f), 3), np.float32)
+        for i in range(0, len(self.f), 1 << 21):
+            j = slice(i, i + (1 << 21))
+            en = self.ecken_n[self.f[j]]
+            x = l0[j, None] * en[:, 0] + l1[j, None] * en[:, 1] + l2[j, None] * en[:, 2]
+            self.sn[j] = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)
         # Größe eines Pixels auf dem Modell (je Fläche)
         e1, e2 = pb - pa, pc - pa
         uvfl = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) / 2
@@ -462,32 +486,25 @@ class Nachbau:
                 hinweise.append(tr("Pinsel malt mit einem Muster, als volle Fläche übernommen"))
         raum = b.get("brushSizeSpace", 1)
         groesse = float(b.get("brushSize", 0.01))
-        # Striche mit derselben Kamera zusammen vorbereiten: ein Ausschnitt für alle
-        gemeinsam = {}
-        for st in s.get("strokes") or []:
-            if st and st.get("points") and st.get("viewType", 1) != 0:
-                M = _gl(st["projectionMatrix"]) @ _gl(st["viewMatrix"])
-                p_ = np.array([p["position"][:2] for p in st["points"] if p], np.float64) * 2 - 1
-                k = np.round(M, 7).tobytes()
-                lo_, hi_ = p_.min(0), p_.max(0)
-                if k in gemeinsam:
-                    lo_, hi_ = np.minimum(lo_, gemeinsam[k][1]), np.maximum(hi_, gemeinsam[k][2])
-                gemeinsam[k] = (M, lo_, hi_, int(st.get("duplicateCount", 0) or 0) >= 1)
-        self.__dict__["_kameras"] = {}
-        for M, lo_, hi_, sp in gemeinsam.values():
-            if len(gemeinsam) <= 4:  # sonst würde der Zwischenspeicher sie gleich wieder verdrängen
-                for spg in ([False, True] if sp else [False]):
-                    self._sicht_kamera(M, spg, lo_ - 0.05, hi_ + 0.05)
+        culling = float(b.get("cullingAngle", 0.5)) if b.get("cullingEnabled", True) else None
         for st in s.get("strokes") or []:
             if not st or not st.get("points"):
                 continue
             pkt = np.array([p["position"][:2] for p in st["points"] if p], np.float64)
-            spiegeln = [False, True] if int(st.get("duplicateCount", 0) or 0) >= 1 else [False]
-            for sp in spiegeln:
-                if st.get("viewType", 1) == 0:
-                    sel = self._strich_2d(st, pkt, groesse, raum, sp)
-                else:
-                    sel = self._strich_3d(st, pkt, groesse, raum, sp, b.get("cullingEnabled", True))
+            anzahl = int(st.get("duplicateCount", 0) or 0)
+            if st.get("viewType", 1) == 0:
+                teile = [self._strich_2d(st, pkt, groesse, raum, sp) for sp in ([False, True] if anzahl >= 1 else [False])]
+            else:
+                # Symmetrie: die gespeicherte Matrix einmal, zweimal, … auf die Tupfer angewandt
+                kopien = []
+                if anzahl >= 1:
+                    K = _gl(st["duplicateMatrix"]) if st.get("duplicateMatrix") else np.diag([-1.0, 1, 1, 1])
+                    P = np.eye(4)
+                    for _ in range(min(anzahl, 64)):
+                        P = K @ P
+                        kopien.append(P.copy())
+                teile = [self._strich_3d(st, pkt, groesse, raum, kopien, culling)]
+            for sel in teile:
                 if sel is None or not len(sel):
                     continue
                 sel = np.unique(a.spix[sel])  # Abtastpunkte -> Pixel
@@ -497,28 +514,8 @@ class Nachbau:
                     wert[sel] = wert[sel] * (1 - deck) + farbe * deck
 
     def _radius_welt(self, groesse, raum):
-        return groesse * self.a.diag * self.faktor
-
-    def _sicht_kamera(self, M, spiegel, lo_s, hi_s):
-        """Sichtbarkeit für einen Bildausschnitt einer Kamera. Striche mit derselben Kamera teilen sie sich;
-        reicht der gespeicherte Ausschnitt nicht, wird er vergrößert."""
-        schluessel = (np.round(M, 7).tobytes(), bool(spiegel))
-        lager = self.__dict__.setdefault("_kameras", {})
-        lo_s = np.maximum(lo_s, -1.3)
-        hi_s = np.minimum(hi_s, 1.3)
-        alt = lager.get(schluessel)
-        if alt is not None and np.all(alt[0] <= lo_s) and np.all(alt[1] >= hi_s):
-            return alt[2]
-        if alt is not None:
-            # großzügig wachsen, damit nicht jeder weitere Strich neu rechnen muss
-            lo_s, hi_s = np.minimum(lo_s, alt[0]), np.maximum(hi_s, alt[1])
-            mitte, halb = (lo_s + hi_s) / 2, (hi_s - lo_s) / 2 * 1.5 + 0.05
-            lo_s, hi_s = np.maximum(mitte - halb, -1.3), np.minimum(mitte + halb, 1.3)
-        if alt is None and len(lager) >= 4:
-            lager.pop(next(iter(lager)))
-        z = self._sicht(M, lo_s, hi_s, 0.0, spiegel)
-        lager[schluessel] = (lo_s, hi_s, z)
-        return z
+        # Painter speichert das Modell auf etwa Radius 1 gebracht; die Pinselgröße ist dort ein Durchmesser
+        return groesse * self.faktor
 
     def _sicht(self, M, lo_s, hi_s, rand, spiegel):
         """Abtastpunkte der Flächen im Bildausschnitt [lo_s, hi_s] (+ rand, in Bildschirmeinheiten -1..1),
@@ -654,61 +651,155 @@ class Nachbau:
         return {"pix": pix, "ndc": ndc, "sichtbar": sichtbar, "puffer": puffer, "lo": lo, "ps": ps, "gw": gw,
                 "senk": senk, "sv": sv, "svzeile": ix[sv, 1]}
 
-    def _strich_3d(self, st, pkt, groesse, raum, spiegel, rueckseiten_weg):
+    def _strich_3d(self, st, pkt, groesse, raum, kopien, culling):
+        """Strich in der 3D-Ansicht, wie Painter ihn legt: Tupfer auf der Stelle des Modells unter dem Stift, jeder
+        färbt alles in seiner Reichweite entlang der Oberfläche. Was die Kamera sieht, spielt keine Rolle."""
         M = _gl(st["projectionMatrix"]) @ _gl(st["viewMatrix"])
-        senk, f, _, _ = _kamera(M)
-        ndc_p = pkt * 2 - 1
-        lo_s, hi_s = ndc_p.min(0), ndc_p.max(0)
         rw = self._radius_welt(groesse, raum)
-        # erst der Ausschnitt des Strichs (plus Rand), dann mit dem echten Pinselradius nachfassen
-        rand = 0.05
-        for _ in range(4):
-            z = self._sicht_kamera(M, spiegel, lo_s - rand, hi_s + rand)
-            if z is None:
-                return None
-            lo, ps, gw, puffer = z["lo"], z["ps"], z["gw"], z["puffer"]
-            innen = np.all((ndc_p >= lo) & (ndc_p <= lo + gw * ps), 1)
-            pp = np.clip(((ndc_p - lo) / ps).astype(int), 0, gw - 1)
-            unter = np.where(innen, puffer[pp[:, 1], pp[:, 0]], np.inf)
-            drauf = np.isfinite(unter)
-            if not drauf.any():
-                return None
-            noetig = float((rw * f / (1.0 if senk else unter[drauf])).max()) * 1.05
-            if noetig <= rand or rand >= 1.3:
-                break
-            rand = min(noetig, 1.3)
-        rad = np.where(drauf, rw * f / (1.0 if senk else np.where(drauf, unter, 1.0)), 0.0)
-        r_px = rad / ps
-        rmax = float(rad.max())
-        # nur der Ausschnitt um den Strich
-        o0 = np.maximum(np.floor((lo_s - rmax - lo) / ps).astype(int) - 2, 0)
-        o1 = np.minimum(np.ceil((hi_s + rmax - lo) / ps).astype(int) + 2, gw)
-        if np.any(o1 <= o0):
+        if not rw > 0:
             return None
-        bild = Image.new("L", (int(o1[0] - o0[0]), int(o1[1] - o0[1])), 0)
-        d = ImageDraw.Draw(bild)
-        xy = (ndc_p - lo) / ps - o0
-        for i in range(len(xy)):
-            if not drauf[i]:
+        schritt = rw * 0.5
+        ndc = pkt * 2 - 1
+        orte, normalen = self._unter_stift(M, ndc)
+        # zwischen weit auseinanderliegenden Treffern nachfassen, damit die Tupfer lückenlos liegen
+        folge = []
+        for i in range(len(ndc)):
+            folge.append((orte[i], normalen[i]))
+            if i + 1 < len(ndc) and orte[i] is not None and orte[i + 1] is not None:
+                n = int(np.ceil(np.linalg.norm(orte[i + 1] - orte[i]) / schritt))
+                if n > 1:
+                    t = np.linspace(0, 1, min(n, 64) + 1)[1:-1, None]
+                    o2, n2 = self._unter_stift(M, ndc[i] * (1 - t) + ndc[i + 1] * t)
+                    folge += list(zip(o2, n2))
+        # und eng liegende ausdünnen: ein Tupfer je halbem Radius reicht für die Form
+        mitte, nm, letzt = [], [], None
+        for o, n in folge:
+            if o is None:
                 continue
-            r = max(r_px[i], 0.5)
-            x, y = xy[i]
-            d.ellipse([x - r, y - r, x + r, y + r], fill=255)
-            if i + 1 < len(xy) and drauf[i + 1]:
-                bw = int(round(2 * min(r_px[i], r_px[i + 1])))
-                if bw >= 1:
-                    d.line([tuple(xy[i]), tuple(xy[i + 1])], fill=255, width=bw)
-        maske = np.asarray(bild) > 127
-        # sichtbare Abtastpunkte im Ausschnitt, Zeile für Zeile aus der sortierten Liste
-        von = np.searchsorted(z["svzeile"], o0[1])
-        bis = np.searchsorted(z["svzeile"], o1[1])
-        if bis <= von:
+            if letzt is None or np.linalg.norm(o - letzt) >= schritt:
+                mitte.append(o)
+                nm.append(n)
+                letzt = o
+        if not mitte:
             return None
-        k = z["sv"][von:bis]
-        jx = ((z["ndc"][k] - lo) / ps).astype(int) - o0
-        k = k[(jx[:, 0] >= 0) & (jx[:, 0] < o1[0] - o0[0])]
-        jx = np.clip(((z["ndc"][k] - lo) / ps).astype(int) - o0, 0, o1 - o0 - 1)
-        return z["pix"][k[maske[jx[:, 1], jx[:, 0]]]]
+        ende = [o for o, _ in folge if o is not None][-1]
+        if ende is not letzt:  # das Strichende nicht abschneiden
+            mitte.append(ende)
+            nm.append([n for o, n in folge if o is not None][-1])
+        mitte, nm = np.array(mitte), np.array(nm)
+        alle_m, alle_n = [mitte], [nm]
+        for K in kopien:
+            alle_m.append(np.c_[mitte, np.ones(len(mitte))] @ K.T[:, :3])
+            nk = nm @ K[:3, :3].T
+            alle_n.append(nk / np.maximum(np.linalg.norm(nk, axis=1), 1e-12)[:, None])
+        return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling)
+
+    def _unter_stift(self, M, ndc):
+        """Die Stellen des Modells unter Bildschirmpunkten (vorderste Vorderseite): Orte und Normalen, None daneben."""
+        a = self.a
+        cache = self.__dict__.get("_stift")
+        pk = np.round(M, 7).tobytes()
+        if cache is None or cache[0] != pk:
+            e4 = np.concatenate([np.stack([a.A, a.B, a.C], 1), np.ones((len(a.A), 3, 1))], -1) @ M.T
+            w = e4[..., 3]
+            k = np.nonzero((w > 1e-9).all(1))[0]
+            endc = e4[k, :, :2] / w[k, :, None]
+            cache = self._stift = (pk, k, endc.min(1), endc.max(1), np.linalg.inv(M))
+        _, k, lo, hi, Mi = cache
+        orte, normalen = [], []
+        for x, y in ndc:
+            kk = k[(lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y)]
+            j = None
+            if len(kk):
+                a4, b4 = Mi @ [x, y, -1, 1], Mi @ [x, y, 1, 1]
+                o, e = a4[:3] / a4[3], b4[:3] / b4[3]
+                d = (e - o) / max(np.linalg.norm(e - o), 1e-30)
+                t = _treffer(o, d, a.A[kk], a.B[kk], a.C[kk])
+                t[(a.n[kk] @ d) >= 0] = np.inf
+                j = int(np.argmin(t))
+                if not np.isfinite(t[j]):
+                    j = None
+            if j is None:
+                orte.append(None)
+                normalen.append(None)
+            else:
+                f = kk[j]
+                q = o + t[j] * d
+                w = _baryzentrisch(q, a.A[f], a.B[f], a.C[f])
+                nq = w @ a.ecken_n[f]
+                orte.append(q)
+                normalen.append(nq / max(np.linalg.norm(nq), 1e-12))
+        return orte, normalen
+
+    def _gitter(self, zelle):
+        """Abtastpunkte nach Würfeln der Kantenlänge `zelle` sortiert (für die Suche in der Nähe eines Tupfers)."""
+        lager = self.__dict__.setdefault("_gitter_lager", {})
+        if zelle in lager:
+            return lager[zelle]
+        if len(lager) >= 3:
+            lager.pop(next(iter(lager)))
+        p = self.a.p
+        lo = p.min(0).astype(np.float64)
+        ij = np.floor((p - lo.astype(np.float32)) / np.float32(zelle)).astype(np.int64) + 1
+        dim = ij.max(0) + 2
+        schl = (ij[:, 0] * dim[1] + ij[:, 1]) * dim[2] + ij[:, 2]
+        del ij
+        ordnung = np.argsort(schl, kind="stable")
+        g = lager[zelle] = (zelle, lo, dim, schl[ordnung], ordnung)
+        return g
+
+    def _tupfer(self, mitte, nm, r, culling):
+        """Abtastpunkte, die runde Tupfer (Mitten, Normalen, Radius r) erreichen. Der Abstand zählt entlang der
+        Oberfläche; eine Fläche neben der Oberfläche des Tupfers (ein Blatt hinter einem anderen) wird mit jedem Stück
+        Abstand schwerer erreicht. Mit Culling (Anteil einer halben Drehung) nur Flächen, deren Normale weniger als
+        diesen Winkel von der des Tupfers abweicht."""
+        a = self.a
+        # Würfel auf Zweierpotenzen gerundet: wenige Gitter für alle Pinselgrößen
+        zelle = float(2.0 ** np.ceil(np.log2(r * 1.42)))
+        _, lo, dim, schl, ordnung = self._gitter(zelle)
+        grenze = None if culling is None else np.cos(np.clip(culling, 0, 1) * np.pi)
+        treffer = []
+        ij = np.floor((mitte - lo) / zelle).astype(np.int64) + 1
+        nachbarn = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)])
+        # erst zählen, wie viele Punkte jeder Tupfer prüfen muss, dann in Häppchen begrenzter Größe rechnen
+        q = np.clip((ij[:, None, :] + nachbarn[None]).reshape(-1, 3), 0, dim - 1)
+        k_alle = (q[:, 0] * dim[1] + q[:, 1]) * dim[2] + q[:, 2]
+        von_alle, bis_alle = np.searchsorted(schl, k_alle), np.searchsorted(schl, k_alle, "right")
+        je_tupfer = (bis_alle - von_alle).reshape(-1, 27).sum(1)
+        grenzen, summe, anf = [], 0, 0
+        for i, z in enumerate(je_tupfer):
+            if summe and summe + z > 2_000_000:
+                grenzen.append((anf, i))
+                anf, summe = i, 0
+            summe += z
+        grenzen.append((anf, len(je_tupfer)))
+        for t0, t1 in grenzen:
+            von, bis = von_alle[t0 * 27:t1 * 27], bis_alle[t0 * 27:t1 * 27]
+            anz = bis - von
+            if not anz.sum():
+                continue
+            welcher = np.repeat(np.arange(len(von)) // 27 + t0, anz)
+            off = np.arange(int(anz.sum())) - np.repeat(np.cumsum(anz) - anz, anz)
+            pt = ordnung[np.repeat(von, anz) + off]
+            d = a.p[pt] - mitte[welcher].astype(np.float32)
+            if grenze is not None and grenze >= 0:
+                # mit Culling liegt alles Erreichbare höchstens √5·r weit weg
+                nah = np.einsum("ij,ij->i", d, d) <= np.float32(5 * r * r)
+                pt, d, welcher = pt[nah], d[nah], welcher[nah]
+            d = d.astype(np.float64)
+            n = nm[welcher]
+            entlang = np.einsum("ij,ij->i", d, n)
+            flach = np.linalg.norm(d - n * entlang[:, None], axis=1)
+            dreh = np.einsum("ij,ij->i", n, a.sn[pt])
+            halb = np.sqrt(np.clip(0.5 * (1 + dreh), 0, 1))
+            kurve = np.where(halb > 1e-3, flach * np.sqrt(np.maximum(1 - halb * halb, 0)) / np.maximum(halb, 1e-3), 0)
+            neben = np.minimum(np.maximum(np.abs(entlang) - kurve, 0) / r, 1)
+            weit = flach / np.maximum(halb, 0.05) / r * (1 - np.minimum(neben, 0.999999) ** 2) ** -0.85
+            ok = (neben < 1) & (weit <= 1)
+            if grenze is not None:
+                ok &= dreh >= grenze
+            treffer.append(pt[ok])
+        return np.unique(np.concatenate(treffer)) if treffer else None
 
     def _strich_2d(self, st, pkt, groesse, raum, spiegel):
         """Strich in der UV-Ansicht: die Punkte sind UV-Koordinaten (über alle Kacheln)."""

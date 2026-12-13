@@ -29,7 +29,7 @@ Windows: SmartScreen warns about unsigned programs – “More info → Run anyw
 Painter does not store a mask as an image. It stores the **steps** you made it with: where you clicked with the polygon fill (triangle, polygon, mesh or UV island), each brush stroke with its points, brush size and camera, and each eraser stroke. The tool replays those steps itself, onto the UVs, the same way Painter does when it opens the file:
 
 1. The layer stack is read and rebuilt in TextureCraft as fill layers with the same names, order, groups, colours, roughness and metallic values.
-2. Every mask is worked out from your steps: the shape you painted, in its own layer, as an editable bitmap mask. Symmetry, back faces (Painter does not paint through to hidden faces) and both 3D and UV-view strokes are taken into account.
+2. Every mask is worked out from your steps: the shape you painted, in its own layer, as an editable bitmap mask. Brush strokes are laid as Painter lays them: each dab sits on the model and reaches what lies within its size along the surface, with symmetry and the brush's culling angle (surfaces turned away from the stroke stay unpainted). Strokes in the 3D and in the UV view are both taken into account.
 3. TextureCraft renders the project, and the report says per texture set how close it is to Painter's result.
 
 There is no rest layer: what you get are your layers with their shapes.
@@ -94,7 +94,7 @@ Windows: SmartScreen warnt bei unsignierten Programmen – „Weitere Informatio
 Painter speichert eine Maske nicht als Bild, sondern die **Schritte**, mit denen du sie gemalt hast: wo du mit der Polygon-Füllung geklickt hast (Dreieck, Vieleck, Teil oder UV-Insel), jeden Pinselstrich mit seinen Punkten, Pinselgröße und Kamera, und jeden Radierstrich. Das Tool spielt diese Schritte selbst auf die UVs ab, genauso wie Painter beim Öffnen der Datei:
 
 1. Der Ebenenaufbau wird gelesen und in TextureCraft als Füllebenen nachgebaut, mit denselben Namen, derselben Reihenfolge, denselben Gruppen, Farben, Rauheits- und Metallwerten.
-2. Jede Maske wird aus deinen Schritten ausgerechnet: die Form, die du gemalt hast, in ihrer eigenen Ebene, als bearbeitbare Bitmap-Maske. Symmetrie, Rückseiten (Painter malt nicht durch auf verdeckte Flächen) und Striche in der 3D- wie in der UV-Ansicht werden berücksichtigt.
+2. Jede Maske wird aus deinen Schritten ausgerechnet: die Form, die du gemalt hast, in ihrer eigenen Ebene, als bearbeitbare Bitmap-Maske. Pinselstriche werden gelegt wie in Painter: Jeder Tupfer sitzt auf dem Modell und erreicht, was entlang der Oberfläche in seiner Größe liegt, mit Symmetrie und dem Culling-Winkel des Pinsels (vom Strich abgewandte Flächen bleiben frei). Striche in der 3D- wie in der UV-Ansicht werden berücksichtigt.
 3. TextureCraft rechnet das Projekt, und der Bericht zeigt je Texture Set, wie nah es an Painters Ergebnis ist.
 
 Es gibt keine Rest-Ebene: Du bekommst deine Ebenen mit ihren Formen.
