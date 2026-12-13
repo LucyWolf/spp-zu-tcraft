@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.13
+
+**Verwischen mit der eingestellten Pinselspitze.** Painters Spitzen-Generator „shape“ hat eine Auswahl für die Form (Scheibe, Paraboloid, Gauß, Dorn, Kegel …). Welche Zahl welche Form ist, steht im Generator, den Painter in die Projektdatei einbettet. Das Tool nahm bisher immer eine breite runde Spitze. Ein Gauß-Pinsel verwischt aber nur schmal um die Mitte; mit der breiten Spitze wurden aus feinen Fell-Spitzen breite Lappen. Jetzt gilt die eingestellte Form.
+*Smudging uses the brush tip shape set in Painter (disc, paraboloid, Gaussian, thorn, cone) instead of always a broad round tip.*
+
 ## 1.0.12
 
 **Striche malten über ihr Ende hinaus.** Painters „Lazy Mouse“ lässt den Pinsel an einer Schnur hinter dem Stift herlaufen; am Ende eines Strichs bleibt er um diese Länge zurück. Das Tool malte bis zum letzten Stiftpunkt. Rutschte der Stift am Ende über eine Kante (etwa vom Mund auf die Nase), entstanden Flecken, die es in Painter nie gab. Jetzt läuft der Pinsel an der Schnur wie in Painter, in der 3D- wie in der UV-Ansicht. Im Testprojekt stieg der Körper auf 99,7 %, mehrere Ohren-Sets von 96–99 % auf über 99 %.

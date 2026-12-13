@@ -81,22 +81,37 @@ def _glatt(x):
 
 
 def _spitze(quellen):
-    """Deckkraft der runden Pinselspitze über dem Abstand zur Mitte (0 Mitte … 1 Rand). Painters ältere Form „shape“:
-    ab 0,2 des Radius weich auslaufend, geteilt durch (1 − Härte) und bei 1 gekappt; die neuere: voll bis zur Härte,
-    dann weich zum Rand."""
-    haerte, alt = 0.0, False
+    """Deckkraft der runden Pinselspitze über dem Abstand zur Mitte (0 Mitte … 1 Rand), aus Painters Spitzen-Generator
+    „shape“. Ohne eigene Form: weich ab 0,2 des Radius, geteilt durch (1 − Härte) und bei 1 gekappt. Mit eigener Form
+    (Wert laut dem eingebetteten Generator: 2 Scheibe, 3 Paraboloid, 5 Gauß, 6 Dorn, 15 Kegel; die Muster der
+    Substance-Engine eins weiter gezählt) deren Verlauf, mit der Härte genauso angehoben. Die neuere Form „shape_v2“:
+    voll bis zur Härte, dann weich zum Rand."""
+    haerte, art, form = 0.0, "neu", None
     for q in quellen or []:
         p = (q or {}).get("procedural") or {}
         url = p.get("urlToSbsRes") or ""
         name = url.split("?")[0].rstrip("/").split("/")[-1]
         if name.startswith("shape"):
-            alt = name == "shape"
+            art = "alt" if name == "shape" else "neu"
             for t in p.get("tweaks") or []:
                 if t.get("identifier") == "hardness":
                     haerte = float(np.clip(t.get("value", 0.0), 0, 1))
+                elif t.get("identifier") == "shape" and isinstance(t.get("value"), (int, float)):
+                    form = int(t["value"])
             break
-    if alt:
-        return lambda r: np.minimum(1.0, (1 - _glatt((r - 0.2) / 0.8)) / max(1 - haerte, 1e-4))
+    anheben = max(1 - haerte, 1e-4)
+    verlauf = {
+        2: lambda r: (r <= 1).astype(float),
+        3: lambda r: np.clip(1 - r * r, 0, 1),
+        5: lambda r: np.where(r <= 1, np.maximum(np.exp(-11.1 * r * r) - np.exp(-11.1), 0), 0.0),
+        6: lambda r: np.clip(1 - r, 0, 1) ** 4,
+        15: lambda r: np.clip(1 - r, 0, 1),
+    }
+    if art == "alt" and form in verlauf:
+        f = verlauf[form]
+        return lambda r: np.minimum(1.0, f(np.asarray(r, np.float64)) / anheben)
+    if art == "alt":
+        return lambda r: np.minimum(1.0, (1 - _glatt((r - 0.2) / 0.8)) / anheben)
     return lambda r: np.where(r <= haerte, 1.0, 1 - _glatt((r - haerte) / max(1 - haerte, 1e-6)))
 
 
