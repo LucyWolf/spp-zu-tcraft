@@ -50,6 +50,71 @@ def _baryzentrisch(q, A, B, C):
     return np.array([1 - l1 - l2, l1, l2])
 
 
+def _kopiert(mitte, nm, K):
+    """Tupfer (Mitten, Normalen) durch eine Symmetrie-Matrix gespiegelt."""
+    m2 = np.c_[mitte, np.ones(len(mitte))] @ K.T[:, :3]
+    n2 = nm @ K[:3, :3].T
+    return m2, n2 / np.maximum(np.linalg.norm(n2, axis=1), 1e-12)[:, None]
+
+
+def _schnur(punkte, laenge):
+    """Lazy Mouse: der Pinsel bleibt stehen, bis die Schnur der Länge `laenge` zum Stift gespannt ist, und wird dann
+    hinterhergezogen."""
+    punkte = np.asarray(punkte, np.float64)
+    if not laenge > 0 or len(punkte) < 2:
+        return punkte.copy()
+    aus = np.empty_like(punkte)
+    pinsel = punkte[0].copy()
+    aus[0] = pinsel
+    for i in range(1, len(punkte)):
+        d = punkte[i] - pinsel
+        lang = float(np.hypot(*d))
+        if lang > laenge:
+            pinsel = pinsel + d * ((lang - laenge) / lang)
+        aus[i] = pinsel
+    return aus
+
+
+def _glatt(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3 - 2 * x)
+
+
+def _spitze(quellen):
+    """Deckkraft der runden Pinselspitze über dem Abstand zur Mitte (0 Mitte … 1 Rand). Painters ältere Form „shape“:
+    ab 0,2 des Radius weich auslaufend, geteilt durch (1 − Härte) und bei 1 gekappt; die neuere: voll bis zur Härte,
+    dann weich zum Rand."""
+    haerte, alt = 0.0, False
+    for q in quellen or []:
+        p = (q or {}).get("procedural") or {}
+        url = p.get("urlToSbsRes") or ""
+        name = url.split("?")[0].rstrip("/").split("/")[-1]
+        if name.startswith("shape"):
+            alt = name == "shape"
+            for t in p.get("tweaks") or []:
+                if t.get("identifier") == "hardness":
+                    haerte = float(np.clip(t.get("value", 0.0), 0, 1))
+            break
+    if alt:
+        return lambda r: np.minimum(1.0, (1 - _glatt((r - 0.2) / 0.8)) / max(1 - haerte, 1e-4))
+    return lambda r: np.where(r <= haerte, 1.0, 1 - _glatt((r - haerte) / max(1 - haerte, 1e-6)))
+
+
+def _ziehen(bild, W, H, lin, al, versatz):
+    """Verwischt einen Tupfer im Bild (flach, W×H): die Pixel `lin` holen mit Deckkraft `al` den Wert, der um
+    `versatz` (Pixel) verschoben liegt (bilinear, außerhalb leer)."""
+    y, x = np.divmod(lin, W)
+    px, py = x + versatz[0], y + versatz[1]
+    x0, y0 = np.floor(px).astype(np.int64), np.floor(py).astype(np.int64)
+    fx, fy = (px - x0).astype(np.float32), (py - y0).astype(np.float32)
+    quelle = np.zeros(len(lin), np.float32)
+    for dx, dy, w in ((0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)):
+        xx, yy = x0 + dx, y0 + dy
+        gut = (xx >= 0) & (xx < W) & (yy >= 0) & (yy < H)
+        quelle[gut] += w[gut] * bild[yy[gut] * W + xx[gut]]
+    bild[lin] = bild[lin] * (1 - al) + quelle * al
+
+
 class _Bund:
     """Zusammenhang (Union-Find) über Flächen."""
 
@@ -387,7 +452,7 @@ class Nachbau:
                 elif k == "DataActionAnchor":
                     pass
                 elif k == "DataActionSmudge":
-                    hinweise.append(tr("Verwischen nicht übernommen"))
+                    self._verwischen(s, wert)
                 elif k == "DataActionFilterProcedural":
                     url = ((s.get("procedural") or {}).get("urlToSbsRes") or "")
                     name = url.split("?")[0].rstrip("/").split("/")[-1] or "?"
@@ -654,48 +719,57 @@ class Nachbau:
     def _strich_3d(self, st, pkt, groesse, raum, kopien, culling):
         """Strich in der 3D-Ansicht, wie Painter ihn legt: Tupfer auf der Stelle des Modells unter dem Stift, jeder
         färbt alles in seiner Reichweite entlang der Oberfläche. Was die Kamera sieht, spielt keine Rolle."""
-        M = _gl(st["projectionMatrix"]) @ _gl(st["viewMatrix"])
         rw = self._radius_welt(groesse, raum)
         if not rw > 0:
             return None
-        schritt = rw * 0.5
+        # ein Tupfer je halbem Radius reicht für die Form
+        mitte, nm, _ = self._tupfer_folge(st, pkt, rw * 0.5)
+        if not len(mitte):
+            return None
+        alle_m, alle_n = [mitte], [nm]
+        for K in kopien:
+            m2, n2 = _kopiert(mitte, nm, K)
+            alle_m.append(m2)
+            alle_n.append(n2)
+        return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling)
+
+    def _tupfer_folge(self, st, pkt, schritt):
+        """Die Tupfer eines 3D-Strichs in ihrer Reihenfolge, `schritt` weit auseinander: Orte, Normalen, UV."""
+        P = _gl(st["projectionMatrix"])
+        M = P @ _gl(st["viewMatrix"])
         ndc = pkt * 2 - 1
-        orte, normalen = self._unter_stift(M, ndc)
+        # Lazy Mouse: der Pinsel hängt an einer Schnur hinter dem Stift (Länge als Anteil der Bildhöhe)
+        seiten = abs(P[1, 1] / P[0, 0]) if abs(P[0, 0]) > 1e-12 else 1.0
+        flach = _schnur(ndc * [0.5 * seiten, 0.5], float(st.get("lazyDistance", 0) or 0))
+        ndc = flach / [0.5 * seiten, 0.5]
+        orte, normalen, uvs = self._unter_stift(M, ndc)
         # zwischen weit auseinanderliegenden Treffern nachfassen, damit die Tupfer lückenlos liegen
         folge = []
         for i in range(len(ndc)):
-            folge.append((orte[i], normalen[i]))
+            folge.append((orte[i], normalen[i], uvs[i]))
             if i + 1 < len(ndc) and orte[i] is not None and orte[i + 1] is not None:
                 n = int(np.ceil(np.linalg.norm(orte[i + 1] - orte[i]) / schritt))
                 if n > 1:
-                    t = np.linspace(0, 1, min(n, 64) + 1)[1:-1, None]
-                    o2, n2 = self._unter_stift(M, ndc[i] * (1 - t) + ndc[i + 1] * t)
-                    folge += list(zip(o2, n2))
-        # und eng liegende ausdünnen: ein Tupfer je halbem Radius reicht für die Form
-        mitte, nm, letzt = [], [], None
-        for o, n in folge:
-            if o is None:
-                continue
+                    t = np.linspace(0, 1, min(n, 256) + 1)[1:-1, None]
+                    folge += list(zip(*self._unter_stift(M, ndc[i] * (1 - t) + ndc[i + 1] * t)))
+        folge = [f for f in folge if f[0] is not None]
+        if not folge:
+            return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 2))
+        # eng liegende ausdünnen, das Strichende nicht abschneiden
+        behalten, letzt = [], None
+        for i, (o, _, _) in enumerate(folge):
             if letzt is None or np.linalg.norm(o - letzt) >= schritt:
-                mitte.append(o)
-                nm.append(n)
+                behalten.append(i)
                 letzt = o
-        if not mitte:
-            return None
-        ende = [o for o, _ in folge if o is not None][-1]
-        if ende is not letzt:  # das Strichende nicht abschneiden
-            mitte.append(ende)
-            nm.append([n for o, n in folge if o is not None][-1])
-        mitte, nm = np.array(mitte), np.array(nm)
-        alle_m, alle_n = [mitte], [nm]
-        for K in kopien:
-            alle_m.append(np.c_[mitte, np.ones(len(mitte))] @ K.T[:, :3])
-            nk = nm @ K[:3, :3].T
-            alle_n.append(nk / np.maximum(np.linalg.norm(nk, axis=1), 1e-12)[:, None])
-        return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling)
+        if behalten[-1] != len(folge) - 1:
+            behalten.append(len(folge) - 1)
+        behalten = behalten[:50_000]
+        return (np.array([folge[i][0] for i in behalten]), np.array([folge[i][1] for i in behalten]),
+                np.array([folge[i][2] for i in behalten]))
 
     def _unter_stift(self, M, ndc):
-        """Die Stellen des Modells unter Bildschirmpunkten (vorderste Vorderseite): Orte und Normalen, None daneben."""
+        """Die Stellen des Modells unter Bildschirmpunkten (vorderste Vorderseite): Orte, Normalen und UV,
+        None daneben."""
         a = self.a
         cache = self.__dict__.get("_stift")
         pk = np.round(M, 7).tobytes()
@@ -706,7 +780,7 @@ class Nachbau:
             endc = e4[k, :, :2] / w[k, :, None]
             cache = self._stift = (pk, k, endc.min(1), endc.max(1), np.linalg.inv(M))
         _, k, lo, hi, Mi = cache
-        orte, normalen = [], []
+        orte, normalen, uvs = [], [], []
         for x, y in ndc:
             kk = k[(lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y)]
             j = None
@@ -722,6 +796,7 @@ class Nachbau:
             if j is None:
                 orte.append(None)
                 normalen.append(None)
+                uvs.append(None)
             else:
                 f = kk[j]
                 q = o + t[j] * d
@@ -729,7 +804,8 @@ class Nachbau:
                 nq = w @ a.ecken_n[f]
                 orte.append(q)
                 normalen.append(nq / max(np.linalg.norm(nq), 1e-12))
-        return orte, normalen
+                uvs.append(w @ np.stack([a.UA[f], a.UB[f], a.UC[f]]))
+        return orte, normalen, uvs
 
     def _gitter(self, zelle):
         """Abtastpunkte nach Würfeln der Kantenlänge `zelle` sortiert (für die Suche in der Nähe eines Tupfers)."""
@@ -749,16 +825,20 @@ class Nachbau:
         return g
 
     def _tupfer(self, mitte, nm, r, culling):
-        """Abtastpunkte, die runde Tupfer (Mitten, Normalen, Radius r) erreichen. Der Abstand zählt entlang der
-        Oberfläche; eine Fläche neben der Oberfläche des Tupfers (ein Blatt hinter einem anderen) wird mit jedem Stück
-        Abstand schwerer erreicht. Mit Culling (Anteil einer halben Drehung) nur Flächen, deren Normale weniger als
-        diesen Winkel von der des Tupfers abweicht."""
+        """Abtastpunkte, die runde Tupfer (Mitten, Normalen, Radius r) erreichen (siehe _reichweite)."""
+        treffer = [pt for _, pt, _ in self._reichweite(mitte, nm, r, culling)]
+        return np.unique(np.concatenate(treffer)) if treffer else None
+
+    def _reichweite(self, mitte, nm, r, culling):
+        """Liefert stückweise (Tupfer, Abtastpunkt, Abstand/r) für alles, was runde Tupfer erreichen. Der Abstand zählt
+        entlang der Oberfläche; eine Fläche neben der Oberfläche des Tupfers (ein Blatt hinter einem anderen) wird mit
+        jedem Stück Abstand schwerer erreicht. Mit Culling (Anteil einer halben Drehung) nur Flächen, deren Normale
+        weniger als diesen Winkel von der des Tupfers abweicht."""
         a = self.a
         # Würfel auf Zweierpotenzen gerundet: wenige Gitter für alle Pinselgrößen
         zelle = float(2.0 ** np.ceil(np.log2(r * 1.42)))
         _, lo, dim, schl, ordnung = self._gitter(zelle)
         grenze = None if culling is None else np.cos(np.clip(culling, 0, 1) * np.pi)
-        treffer = []
         ij = np.floor((mitte - lo) / zelle).astype(np.int64) + 1
         nachbarn = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)])
         # erst zählen, wie viele Punkte jeder Tupfer prüfen muss, dann in Häppchen begrenzter Größe rechnen
@@ -798,13 +878,118 @@ class Nachbau:
             ok = (neben < 1) & (weit <= 1)
             if grenze is not None:
                 ok &= dreh >= grenze
-            treffer.append(pt[ok])
-        return np.unique(np.concatenate(treffer)) if treffer else None
+            yield welcher[ok], pt[ok], weit[ok]
+
+    # ------------------------------------------------ Verwischen
+
+    def _verwischen(self, s, wert):
+        """Painters Verwischen auf der Maske: Tupfer für Tupfer, in der Reihenfolge des Strichs, zieht jeder Tupfer das
+        herüber, was unter dem vorigen lag (im Texturraum um den Versatz der beiden Mitten verschoben), mit der
+        Deckkraft seiner Spitze. Springt der Stift (weiter als 4 Radien) oder liegt der vorige Tupfer jenseits
+        einer Naht (weiter als 16 Radien in der Textur), bewegt der Tupfer nichts."""
+        a = self.a
+        b = s.get("brush") or {}
+        e = b.get("stampsEmitter") or {}
+        deck = float(s.get("opacity", 1.0)) * float(b.get("flow", 1.0))
+        rw = self._radius_welt(float(b.get("brushSize", 0.01)), b.get("brushSizeSpace", 1))
+        if not (deck > 0 and rw > 0):
+            return
+        abstand = max(float(e.get("spacing", 0.2) or 0.2), 0.01) * 2 * rw
+        spitze = _spitze(s.get("sourceTransparent"))
+        culling = float(b.get("cullingAngle", 0.5)) if b.get("cullingEnabled", True) else None
+        bild = np.zeros(a.H * a.W, np.float32)
+        bild[a.idx] = wert
+        auf = np.zeros(a.H * a.W, bool)
+        auf[a.idx] = True
+        welt_je_px = float(np.median(a.pixelgroesse))
+        for st in s.get("strokes") or []:
+            if not st or not st.get("points"):
+                continue
+            pkt = np.array([p["position"][:2] for p in st["points"] if p], np.float64)
+            anzahl = int(st.get("duplicateCount", 0) or 0)
+            if st.get("viewType", 1) == 0:
+                for sp in ([False, True] if anzahl >= 1 else [False]):
+                    self._verwischen_uv(bild, auf, pkt, sp, rw, abstand, spitze, deck, float(st.get("lazyDistance", 0) or 0))
+                continue
+            mitte, nm, _ = self._tupfer_folge(st, pkt, abstand)
+            if not len(mitte):
+                continue
+            folgen = [(mitte, nm)]
+            if anzahl >= 1:
+                K = _gl(st["duplicateMatrix"]) if st.get("duplicateMatrix") else np.diag([-1.0, 1, 1, 1])
+                folgen.append(_kopiert(mitte, nm, K))
+            for m_, n_ in folgen:
+                vorher = None
+                for i in range(len(m_)):
+                    teile = list(self._reichweite(m_[i:i + 1], n_[i:i + 1], rw, culling))
+                    if not teile:
+                        vorher = None
+                        continue
+                    pt = np.concatenate([t[1] for t in teile])
+                    weit = np.concatenate([t[2] for t in teile])
+                    # Mitte im Texturraum: das Pixel des nächsten Abtastpunkts
+                    k = int(np.argmin(np.linalg.norm(a.p[pt] - m_[i].astype(np.float32), axis=1)))
+                    y0, x0 = divmod(int(a.sidx[pt[k]]), a.W)
+                    jetzt = (np.array([x0 + 0.5, y0 + 0.5]), m_[i])
+                    if vorher is not None:
+                        versatz = vorher[0] - jetzt[0]
+                        if (np.linalg.norm(vorher[1] - jetzt[1]) <= 4 * rw
+                                and np.linalg.norm(versatz) * welt_je_px <= 16 * rw):
+                            px, wo = np.unique(a.sidx[pt], return_inverse=True)
+                            al = np.zeros(len(px), np.float32)
+                            np.maximum.at(al, wo, spitze(weit).astype(np.float32))
+                            _ziehen(bild, a.W, a.H, px, al * deck, versatz)
+                    vorher = jetzt
+        wert[:] = bild[a.idx]
+
+    def _verwischen_uv(self, bild, auf, pkt, spiegel, rw, abstand, spitze, deck, lazy):
+        """Verwischen mit einem Strich in der UV-Ansicht (Punkte in UV, Tupfer im Texturraum)."""
+        a = self.a
+        uvp = _schnur(pkt, lazy)
+        if spiegel:
+            uvp[:, 0] = np.floor(uvp[:, 0]) + 1 - (uvp[:, 0] - np.floor(uvp[:, 0]))
+        f = None
+        for u, v in uvp[:: max(1, len(uvp) // 8)]:
+            f = a.flaeche_bei_uv(u, v)
+            if f is not None:
+                break
+        if f is None:
+            return
+        welt_je_px = max(float(a.pixelgroesse[f]), 1e-12)
+        rp = max(rw / welt_je_px, 0.5)
+        schritt = max(abstand / welt_je_px, 0.25)
+        px = np.c_[uvp[:, 0] * a.R, (a.nv - uvp[:, 1]) * a.R]
+        # Tupfer entlang des Pfads, `schritt` Pixel auseinander
+        mitten = [px[0]]
+        rest = 0.0
+        for i in range(len(px) - 1):
+            seg = px[i + 1] - px[i]
+            lang = float(np.linalg.norm(seg))
+            t = schritt - rest
+            while t <= lang:
+                mitten.append(px[i] + seg * (t / lang))
+                t += schritt
+            rest = lang - (t - schritt)
+            if len(mitten) > 50_000:
+                break
+        ri = int(np.ceil(rp))
+        oy, ox = np.mgrid[-ri:ri + 1, -ri:ri + 1]
+        for i in range(1, len(mitten)):
+            c = mitten[i]
+            cx, cy = int(np.floor(c[0])), int(np.floor(c[1]))
+            x, y = (cx + ox).ravel(), (cy + oy).ravel()
+            gut = (x >= 0) & (x < a.W) & (y >= 0) & (y < a.H)
+            x, y = x[gut], y[gut]
+            weit = np.hypot(x + 0.5 - c[0], y + 0.5 - c[1]) / rp
+            lin = y * a.W + x
+            gut = (weit <= 1) & auf[lin]
+            if gut.any():
+                _ziehen(bild, a.W, a.H, lin[gut], spitze(weit[gut]).astype(np.float32) * deck, mitten[i - 1] - c)
 
     def _strich_2d(self, st, pkt, groesse, raum, spiegel):
         """Strich in der UV-Ansicht: die Punkte sind UV-Koordinaten (über alle Kacheln)."""
         a = self.a
-        uvp = pkt.copy()
+        uvp = _schnur(pkt, float(st.get("lazyDistance", 0) or 0))
         if spiegel:
             uvp[:, 0] = np.floor(uvp[:, 0]) + 1 - (uvp[:, 0] - np.floor(uvp[:, 0]))
         if raum == 1:

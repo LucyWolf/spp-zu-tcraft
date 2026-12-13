@@ -56,7 +56,6 @@ _EN = {
     "Maskenfüllung „%s“ nicht übernommen": "mask fill “%s” not taken over",
     "Maskenschritt %s nicht übernommen": "mask step %s not taken over",
     "Maskenschritt %s fehlgeschlagen: %s": "mask step %s failed: %s",
-    "Verwischen nicht übernommen": "smudge not taken over",
     "Pinsel malt mit einem Muster, als volle Fläche übernommen": "brush paints with a pattern, taken over as a solid area",
     "Pinsel malt mit einer Substance-Prozedur, diese Striche fehlen": "brush paints with a Substance procedural, these strokes are missing",
     "kein Modellteil für dieses Texture Set": "no mesh part for this texture set",

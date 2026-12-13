@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.12
+
+**Striche malten über ihr Ende hinaus.** Painters „Lazy Mouse“ lässt den Pinsel an einer Schnur hinter dem Stift herlaufen; am Ende eines Strichs bleibt er um diese Länge zurück. Das Tool malte bis zum letzten Stiftpunkt. Rutschte der Stift am Ende über eine Kante (etwa vom Mund auf die Nase), entstanden Flecken, die es in Painter nie gab. Jetzt läuft der Pinsel an der Schnur wie in Painter, in der 3D- wie in der UV-Ansicht. Im Testprojekt stieg der Körper auf 99,7 %, mehrere Ohren-Sets von 96–99 % auf über 99 %.
+*Painter's lazy mouse is now applied: the brush trails the pen and stops short of the stroke's end, as in Painter.*
+
+**Verwischen in Masken.** Verwisch-Schritte wurden bisher ausgelassen. Jetzt werden sie nachgespielt: Tupfer für Tupfer zieht jeder das herüber, was unter dem vorigen lag, mit Pinselform, Abstand und Stärke aus der Datei.
+*Smudge steps in masks are replayed dab by dab instead of being left out.*
+
 ## 1.0.11
 
 **Pinselstriche malten weit daneben.** Ein Strich wurde bisher als Scheibe auf das Bild der gespeicherten Kamera gelegt und färbte alles, was die Kamera dort sah. Painter malt anders: Jeder Tupfer sitzt auf der Stelle des Modells unter dem Stift und erreicht, was entlang der Oberfläche in seiner Größe liegt, egal was die Kamera sieht. Bei Strichen mit der Kamera nah am oder im Modell (etwa im Mund) wurde die Scheibe riesig und färbte ganze andere Körperteile. Jetzt werden die Tupfer wie in Painter gelegt; der Culling-Winkel des Pinsels gilt gegen die Richtung des Tupfers, die Symmetrie folgt der gespeicherten Spiegel-Matrix. Im Testprojekt stieg der Körper von 73 % auf 98 % wie in Painter.

@@ -43,7 +43,8 @@ There is no rest layer: what you get are your layers with their shapes.
 | masks: polygon fills, brush and eraser strokes, uniform mask fills, levels, blur, UV border distance | ✓ as bitmap masks, replayed from your steps |
 | blend modes Normal / Multiply / Overlay, opacity | ✓ |
 | embedded images (over the UVs or projected from a box) | ✓ as image fill, placed as in Painter; transparent parts stay free |
-| smudge and generators inside masks | not carried over (named in the report); the shape is there without that effect |
+| smudge inside masks | ✓ replayed dab by dab, as Painter smudges |
+| generators inside masks | not carried over (named in the report); the shape is there without that effect |
 | Substance procedurals / smart materials as layer content | the layer and its mask are there, the channel stays empty (named in the report) |
 | height, normal | as a finished image in a relief layer at the bottom |
 
@@ -108,7 +109,8 @@ Es gibt keine Rest-Ebene: Du bekommst deine Ebenen mit ihren Formen.
 | Masken: Polygon-Füllung, Pinsel- und Radierstriche, einfarbige Maskenfüllung, Tonwerte, Weichzeichnen, Abstand zum UV-Rand | ✓ als Bitmap-Masken, aus deinen Schritten nachgespielt |
 | Mischmodi Normal / Multiplizieren / Überlagern, Deckkraft | ✓ |
 | eingebettete Bilder (über die UVs oder aus einer Box projiziert) | ✓ als Bildfüllung, platziert wie in Painter; durchsichtige Stellen bleiben frei |
-| Verwischen und Generatoren in Masken | nicht übernommen (steht im Bericht); die Form ist da, ohne diesen Effekt |
+| Verwischen in Masken | ✓ Tupfer für Tupfer nachgespielt, wie Painter verwischt |
+| Generatoren in Masken | nicht übernommen (steht im Bericht); die Form ist da, ohne diesen Effekt |
 | Substance-Prozeduren / Smart Materials als Ebeneninhalt | Ebene und Maske sind da, der Kanal bleibt leer (steht im Bericht) |
 | Höhe, Normal | als fertiges Bild in einer Relief-Ebene ganz unten |
 
