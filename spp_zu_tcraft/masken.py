@@ -26,16 +26,23 @@ def _gl(m):
     return np.asarray(m, np.float64).reshape(4, 4).T
 
 
+def _kreuz(a, b):
+    """Kreuzprodukt wie np.cross (gleiche Rechnung, gleiche Rundung), ohne dessen Aufwand bei kleinen Feldern."""
+    a0, a1, a2 = a[..., 0], a[..., 1], a[..., 2]
+    b0, b1, b2 = b[..., 0], b[..., 1], b[..., 2]
+    return np.stack([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0], -1)
+
+
 def _treffer(o, d, A, B, C):
     """Ein Strahl gegen viele Dreiecke (Möller-Trumbore): Abstand t oder inf."""
     e1, e2 = B - A, C - A
-    p = np.cross(d, e2)
+    p = _kreuz(d, e2)
     det = np.einsum("ij,ij->i", e1, p)
     ok = np.abs(det) > 1e-15
     inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
     s = o - A
     u = np.einsum("ij,ij->i", s, p) * inv
-    q = np.cross(s, e1)
+    q = _kreuz(s, e1)
     v = (q @ d) * inv
     t = np.einsum("ij,ij->i", e2, q) * inv
     hit = ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (t > 0)
@@ -916,16 +923,28 @@ class Nachbau:
         """Die Stellen des Modells unter Bildschirmpunkten (vorderste Vorderseite): Orte, Normalen und UV,
         None daneben."""
         a = self.a
-        cache = self.__dict__.get("_stift")
+        lager = self.__dict__.setdefault("_stift_lager", {})
         pk = np.round(M, 7).tobytes()
-        if cache is None or cache[0] != pk:
+        cache = lager.get(pk)
+        if cache is None:
             e4 = np.concatenate([np.stack([a.A, a.B, a.C], 1), np.ones((len(a.A), 3, 1))], -1) @ M.T
             w = e4[..., 3]
             k = np.nonzero((w > 1e-9).all(1))[0]
             endc = e4[k, :, :2] / w[k, :, None]
-            cache = self._stift = (pk, k, endc.min(1), endc.max(1), np.linalg.inv(M))
+            lo, hi = endc.min(1), endc.max(1)
+            cache = (pk, k, lo, hi, np.linalg.inv(M))
+            with _SPERRE:
+                # mehrere Ansichten merken: parallel laufende Striche haben verschiedene Kameras
+                while len(lager) >= 32:
+                    lager.pop(next(iter(lager)))
+                lager[pk] = cache
         _, k, lo, hi, Mi = cache
         orte, normalen, uvs = [], [], []
+        if len(ndc):
+            # einmal je Strich: nur Dreiecke, die den Bereich des ganzen Strichs berühren (Reihenfolge bleibt)
+            n0, n1 = np.min(ndc, 0), np.max(ndc, 0)
+            im = (lo[:, 0] <= n1[0]) & (hi[:, 0] >= n0[0]) & (lo[:, 1] <= n1[1]) & (hi[:, 1] >= n0[1])
+            k, lo, hi = k[im], lo[im], hi[im]
         for x, y in ndc:
             kk = k[(lo[:, 0] <= x) & (hi[:, 0] >= x) & (lo[:, 1] <= y) & (hi[:, 1] >= y)]
             j = None
@@ -961,7 +980,7 @@ class Nachbau:
         lager = self.__dict__.setdefault("_gitter_lager", {})
         if zelle in lager:
             return lager[zelle]
-        if len(lager) >= 3:
+        if len(lager) >= 8:
             lager.pop(next(iter(lager)))
         p = self.a.p
         # Ursprung am ganzen Modell, nicht an den Punkten: so liegt das Gitter in jedem Streifen gleich
@@ -971,6 +990,8 @@ class Nachbau:
         schl = (ij[:, 0] * dim[1] + ij[:, 1]) * dim[2] + ij[:, 2]
         del ij
         ordnung = np.argsort(schl, kind="stable")
+        if len(ordnung) < 2**31:
+            ordnung = ordnung.astype(np.int32)  # halb so viel Speicher, so passen mehr Pinselgrößen ins Lager
         g = lager[zelle] = (zelle, lo, dim, schl[ordnung], ordnung)
         return g
 

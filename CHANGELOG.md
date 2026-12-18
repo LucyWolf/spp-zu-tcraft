@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.18
+
+**Pinselstriche schneller: Stelle unter dem Stift gezielter gesucht.** Für jeden Punkt eines Strichs wurden bisher alle Dreiecke des Modells darauf geprüft, ob sie unter dem Stift liegen. Jetzt sucht das Tool einmal je Strich die Dreiecke im Bereich des Strichs heraus und prüft nur diese. Dazu merkt es sich mehr Pinselgrößen und Kameraansichten, statt sie beim Rechnen auf mehreren Kernen ständig neu aufzubauen. Ergebnis bitgenau gleich; im Testprojekt in 4096 der Körper 427 → 304 s (gemessen, während der Rechner noch etwas anderes rechnete).
+*Brush strokes look up the surface under the pen only among triangles near the stroke, and more brush sizes and camera views stay cached. Same result bit for bit, about 30 % faster on paint-heavy sets.*
+
 ## 1.0.17
 
 **Masken rechnen auf mehreren Kernen, gut doppelt so schnell.** Das Nachbauen der Masken lief bisher auf einem einzigen Prozessorkern, der Rest des Rechners wartete. Jetzt rechnen Pinselstriche und Verwischen auf allen Kernen bis auf zwei; die zwei bleiben frei, damit der Rechner bedienbar bleibt. Was der Reihe nach passieren muss, weil ein Tupfer auf dem vorigen aufbaut, bleibt der Reihe nach. Das Ergebnis ist bitgenau dasselbe. Im Testprojekt in 4096: ein Schwanz mit viel Verwischen 738 → 246 s, der Körper 718 → 427 s.
