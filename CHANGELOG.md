@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.17
+
+**Masken rechnen auf mehreren Kernen, gut doppelt so schnell.** Das Nachbauen der Masken lief bisher auf einem einzigen Prozessorkern, der Rest des Rechners wartete. Jetzt rechnen Pinselstriche und Verwischen auf allen Kernen bis auf zwei; die zwei bleiben frei, damit der Rechner bedienbar bleibt. Was der Reihe nach passieren muss, weil ein Tupfer auf dem vorigen aufbaut, bleibt der Reihe nach. Das Ergebnis ist bitgenau dasselbe. Im Testprojekt in 4096: ein Schwanz mit viel Verwischen 738 → 246 s, der Körper 718 → 427 s.
+*Mask reconstruction runs on all CPU cores but two (previously one). Same result bit for bit; in the test project the slowest sets got 1.7–3× faster.*
+
+**Ein Randwert wird einmal statt bei jedem Strich gerechnet.** Für den weichen Pinselrand wurden bei jedem Strich alle Pixel des Sets sortiert, bei 4096 Millionen Werte.
+*The soft-edge width is computed once per set instead of once per stroke.*
+
 ## 1.0.16
 
 **Masken in Painters Auflösung statt immer 2048.** Die Masken wurden bisher höchstens in 2048 gerechnet und für 4096 hochskaliert. Kanten wurden dadurch treppig, jede Stufe zwei Pixel groß. Jetzt rechnet das Tool sie so fein, wie Painter das Set hat, und verkleinert sie bei kleinerer Wahl gemittelt. Im Testprojekt in 4096 sank die Abweichung zu Painter beim Körper um 35 %, bei Ohren und Schwänzen um 10–50 %.

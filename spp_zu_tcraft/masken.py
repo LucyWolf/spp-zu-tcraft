@@ -8,6 +8,11 @@ Hier wird jede Maske aus diesen Schritten neu auf die UVs gezeichnet. Farbe und 
 """
 from __future__ import annotations
 
+import os
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -115,18 +120,28 @@ def _spitze(quellen):
     return lambda r: np.where(r <= haerte, 1.0, 1 - _glatt((r - haerte) / max(1 - haerte, 1e-6)))
 
 
-def _ziehen(bild, W, H, lin, al, versatz):
-    """Verwischt einen Tupfer im Bild (flach, W×H): die Pixel `lin` holen mit Deckkraft `al` den Wert, der um
-    `versatz` (Pixel) verschoben liegt (bilinear, außerhalb leer)."""
+def _ziehen_plan(W, H, lin, versatz):
+    """Was _ziehen liest, ohne das Bild: je Ecke der bilinearen Abtastung (welche Pixel, Quelle, Gewicht)."""
     y, x = np.divmod(lin, W)
     px, py = x + versatz[0], y + versatz[1]
     x0, y0 = np.floor(px).astype(np.int64), np.floor(py).astype(np.int64)
     fx, fy = (px - x0).astype(np.float32), (py - y0).astype(np.float32)
-    quelle = np.zeros(len(lin), np.float32)
+    plan = []
     for dx, dy, w in ((0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)):
         xx, yy = x0 + dx, y0 + dy
         gut = (xx >= 0) & (xx < W) & (yy >= 0) & (yy < H)
-        quelle[gut] += w[gut] * bild[yy[gut] * W + xx[gut]]
+        plan.append((gut, yy[gut] * W + xx[gut], w[gut]))
+    return plan
+
+
+def _ziehen(bild, W, H, lin, al, versatz, plan=None):
+    """Verwischt einen Tupfer im Bild (flach, W×H): die Pixel `lin` holen mit Deckkraft `al` den Wert, der um
+    `versatz` (Pixel) verschoben liegt (bilinear, außerhalb leer)."""
+    if plan is None:
+        plan = _ziehen_plan(W, H, lin, versatz)
+    quelle = np.zeros(len(lin), np.float32)
+    for gut, q, w in plan:
+        quelle[gut] += w * bild[q]
     bild[lin] = bild[lin] * (1 - al) + quelle * al
 
 
@@ -381,6 +396,37 @@ class Atlas:
         return k if np.isfinite(t[k]) else None
 
 
+def _kerne():
+    """Wie viele Threads rechnen: alle Kerne bis auf zwei, damit der Rechner bedienbar bleibt."""
+    return max(1, (os.cpu_count() or 2) - 2)
+
+
+_POOL = None
+_SPERRE = threading.Lock()
+
+
+def _geordnet(fn, dinge, vorlauf=None):
+    """fn auf alle dinge anwenden, auf mehreren Kernen, Ergebnisse in der Reihenfolge der dinge. Höchstens `vorlauf`
+    Ergebnisse liegen gleichzeitig bereit, damit der Speicher klein bleibt. numpy gibt bei großen Feldern die
+    Python-Sperre frei, so rechnen die Threads wirklich nebeneinander."""
+    global _POOL
+    n = _kerne()
+    if n == 1:
+        for d in dinge:
+            yield fn(d)
+        return
+    if _POOL is None:
+        _POOL = ThreadPoolExecutor(n)
+    vorlauf = vorlauf or 2 * n
+    offen = deque()
+    for d in dinge:
+        offen.append(_POOL.submit(fn, d))
+        if len(offen) >= vorlauf:
+            yield offen.popleft().result()
+    while offen:
+        yield offen.popleft().result()
+
+
 class Nachbau:
     """Spielt die Maskenschritte einer Ebene auf einem Atlas nach."""
 
@@ -592,13 +638,12 @@ class Nachbau:
         raum = b.get("brushSizeSpace", 1)
         groesse = float(b.get("brushSize", 0.01))
         culling = float(b.get("cullingAngle", 0.5)) if b.get("cullingEnabled", True) else None
-        for st in s.get("strokes") or []:
-            if not st or not st.get("points"):
-                continue
+        def strich(st):
+            # hängt nur vom Strich ab, nicht von der Maske: darf vorausgerechnet werden
             pkt = np.array([p["position"][:2] for p in st["points"] if p], np.float64)
             anzahl = int(st.get("duplicateCount", 0) or 0)
             if st.get("viewType", 1) == 0:
-                teile = [self._strich_2d(st, pkt, groesse, raum, sp) for sp in ([False, True] if anzahl >= 1 else [False])]
+                return [self._strich_2d(st, pkt, groesse, raum, sp) for sp in ([False, True] if anzahl >= 1 else [False])]
             else:
                 # Symmetrie: die gespeicherte Matrix einmal, zweimal, … auf die Tupfer angewandt
                 kopien = []
@@ -608,7 +653,11 @@ class Nachbau:
                     for _ in range(min(anzahl, 64)):
                         P = K @ P
                         kopien.append(P.copy())
-                teile = [self._strich_3d(st, pkt, groesse, raum, kopien, culling)]
+                return [self._strich_3d(st, pkt, groesse, raum, kopien, culling)]
+        if any(st and st.get("points") and st.get("viewType", 1) != 0 for st in s.get("strokes") or []):
+            self._gitter_fuer(self._radius_welt(groesse, raum), weich=True)
+        alle = [st for st in s.get("strokes") or [] if st and st.get("points")]
+        for teile in _geordnet(strich, alle, vorlauf=_kerne() + 2):
             for sel in teile:
                 if sel is None:
                     continue
@@ -905,6 +954,10 @@ class Nachbau:
 
     def _gitter(self, zelle):
         """Abtastpunkte nach Würfeln der Kantenlänge `zelle` sortiert (für die Suche in der Nähe eines Tupfers)."""
+        with _SPERRE:
+            return self._gitter_bauen(zelle)
+
+    def _gitter_bauen(self, zelle):
         lager = self.__dict__.setdefault("_gitter_lager", {})
         if zelle in lager:
             return lager[zelle]
@@ -920,6 +973,19 @@ class Nachbau:
         ordnung = np.argsort(schl, kind="stable")
         g = lager[zelle] = (zelle, lo, dim, schl[ordnung], ordnung)
         return g
+
+    def _weicher_rand(self):
+        """Ein halbes (großes) Pixel: so weit reicht der geglättete Rand über den Tupfer hinaus. Einmal gerechnet,
+        das Perzentil sortiert sonst bei jedem Strich alle Pixel."""
+        w = self.__dict__.get("_rand_weich")
+        if w is None:
+            w = self._rand_weich = 0.5 * float(np.percentile(self.a.pixelgroesse, 99))
+        return w
+
+    def _gitter_fuer(self, r, weich=False):
+        """Das Suchgitter für Tupfer mit Radius r vorab anlegen (bevor mehrere Threads es brauchen)."""
+        rand = self._weicher_rand() if weich else 0.0
+        self._gitter(float(2.0 ** np.ceil(np.log2((r + rand) * 1.42))))
 
     def _tupfer(self, mitte, nm, r, culling, weich=False):
         """Abtastpunkte, die runde Tupfer (Mitten, Normalen, Radius r) erreichen (siehe _reichweite). Mit `weich`
@@ -951,7 +1017,7 @@ class Nachbau:
         a = self.a
         # Würfel auf Zweierpotenzen gerundet: wenige Gitter für alle Pinselgrößen
         # weich: ein halbes Pixel über den Rand hinaus (für die Glättung)
-        rand = 0.5 * float(np.percentile(a.pixelgroesse, 99)) if weich else 0.0
+        rand = self._weicher_rand() if weich else 0.0
         zelle = float(2.0 ** np.ceil(np.log2((r + rand) * 1.42)))
         _, lo, dim, schl, ordnung = self._gitter(zelle)
         grenze = None if culling is None else np.cos(np.clip(culling, 0, 1) * np.pi)
@@ -1038,27 +1104,44 @@ class Nachbau:
                 K = _gl(st["duplicateMatrix"]) if st.get("duplicateMatrix") else np.diag([-1.0, 1, 1, 1])
                 folgen.append(_kopiert(mitte, nm, K))
             for m_, n_ in folgen:
-                vorher = None
-                for i in range(len(m_)):
+                def tupfer(i, m_=m_, n_=n_):
+                    # hängt nur von der Lage des Tupfers ab, nicht vom Bild: darf vorausgerechnet werden
                     teile = list(self._reichweite(m_[i:i + 1], n_[i:i + 1], rw, culling))
                     if not teile:
-                        vorher = None
-                        continue
+                        return None
                     pt = np.concatenate([t[1] for t in teile])
                     weit = np.concatenate([t[2] for t in teile])
                     # Mitte im Texturraum: das Pixel des nächsten Abtastpunkts
                     k = int(np.argmin(np.linalg.norm(a.p[pt] - m_[i].astype(np.float32), axis=1)))
                     y0, x0 = divmod(int(a.sidx[pt[k]]), a.W)
-                    jetzt = (np.array([x0 + 0.5, y0 + 0.5]), m_[i])
-                    if vorher is not None:
-                        versatz = vorher[0] - jetzt[0]
-                        if (np.linalg.norm(vorher[1] - jetzt[1]) <= 4 * rw
-                                and np.linalg.norm(versatz) * welt_je_px <= 16 * rw):
-                            px, wo = np.unique(a.sidx[pt], return_inverse=True)
-                            al = np.zeros(len(px), np.float32)
-                            np.maximum.at(al, wo, spitze(weit).astype(np.float32))
-                            _ziehen(bild, a.W, a.H, px, al * deck, versatz)
-                    vorher = jetzt
+                    px, wo = np.unique(a.sidx[pt], return_inverse=True)
+                    al = np.zeros(len(px), np.float32)
+                    np.maximum.at(al, wo, spitze(weit).astype(np.float32))
+                    return np.array([x0 + 0.5, y0 + 0.5]), px, al
+                if len(m_):
+                    self._gitter_fuer(rw)
+                def paare(m_=m_):
+                    # je Tupfer, der etwas zieht: Pixel, Deckkraft, Versatz zum vorigen
+                    vorher = None
+                    for i, erg in enumerate(_geordnet(tupfer, range(len(m_)))):
+                        if erg is None:
+                            vorher = None
+                            continue
+                        mitte_px, px, al = erg
+                        jetzt = (mitte_px, m_[i])
+                        if vorher is not None:
+                            versatz = vorher[0] - jetzt[0]
+                            if (np.linalg.norm(vorher[1] - jetzt[1]) <= 4 * rw
+                                    and np.linalg.norm(versatz) * welt_je_px <= 16 * rw):
+                                yield px, al, versatz
+                        vorher = jetzt
+
+                def planen(z):
+                    px, al, versatz = z
+                    return px, al * deck, versatz, _ziehen_plan(a.W, a.H, px, versatz)
+                # nur das Anwenden braucht das Bild und läuft der Reihe nach
+                for px, al, versatz, plan in _geordnet(planen, paare()):
+                    _ziehen(bild, a.W, a.H, px, al, versatz, plan)
         wert[:] = bild[a.idx]
 
     def _verwischen_uv(self, bild, auf, pkt, spiegel, rw, abstand, spitze, deck, lazy):
