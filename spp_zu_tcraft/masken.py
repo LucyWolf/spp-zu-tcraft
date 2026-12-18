@@ -793,8 +793,8 @@ class Nachbau:
 
     def _neben_modell(self, M, ndc, orte, normalen, uvs):
         """Stiftpunkte neben dem Modell (orte[i] None) ergänzen. Painter malt mit einem großen Pinsel auch dann, wenn
-        die Mitte am Rand vorbei geht: der Tupfer hängt dann in der Luft, so tief wie der letzte Treffer, und färbt,
-        was in seiner Reichweite liegt. Painter malt live und kennt nur, was schon war: vor dem ersten Treffer
+        die Mitte am Rand vorbei geht: der Tupfer hängt dann in der Luft, so tief und so ausgerichtet wie der letzte
+        Treffer, und färbt, was in seiner Reichweite liegt. Painter malt live und kennt nur, was schon war: vor dem ersten Treffer
         eines Strichs gibt es keine Tiefe, dort bleibt es leer."""
         treffer = [i for i, o in enumerate(orte) if o is not None]
         if not treffer or len(treffer) == len(orte):
@@ -817,10 +817,11 @@ class Nachbau:
         for i, ort in enumerate(orte):
             if ort is not None:
                 letzte = tiefe[treffer_nr[i]]
+                letzte_n = normalen[i]
             elif letzte is not None:
                 o, d = strahl(*ndc[i])
                 orte[i] = o + letzte * d
-                normalen[i] = -d  # zur Kamera: der Tupfer reicht so weit nach vorn wie nach hinten
+                normalen[i] = letzte_n  # ausgerichtet wie beim letzten Treffer (gemessen besser als zur Kamera)
                 uvs[i] = np.array([np.nan, np.nan])
 
     def _unter_stift(self, M, ndc):

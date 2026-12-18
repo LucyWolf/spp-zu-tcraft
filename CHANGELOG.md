@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.15
+
+**Fellkanten: Tupfer neben dem Modell richtig ausgerichtet.** Seit 1.0.14 malen Tupfer weiter, deren Pinselmitte neben dem Modell liegt. Sie zeigten dabei zur Kamera und reichten dadurch über die Kante hinaus, an anderen Stellen nicht weit genug: An Sockenkanten blieben Schlitze, am Innenbein malte Weiß über Schwarz. Jetzt behalten sie die Ausrichtung des letzten Treffers. An der Sockenkante im Testprojekt fehlt damit praktisch nichts mehr; die Abweichung beim Körper sank gegenüber 1.0.13 um gut ein Fünftel.
+*Dabs whose centre misses the model now keep the orientation of the last hit instead of facing the camera. Fur edges close properly and nothing spills over.*
+
 ## 1.0.14
 
 **Große Pinselstriche ließen am Rand Lücken.** Fährt man mit einem großen Pinsel an einer Kante entlang, liegt die Mitte des Pinsels oft neben dem Modell, nur sein Rand berührt es. Painter malt dann trotzdem: Der Tupfer hängt so tief im Raum wie der letzte Treffer und färbt, was in seiner Reichweite liegt. Das Tool warf solche Stiftpunkte bisher weg. An Fellkanten, etwa oben an Socken, fehlten dadurch keilförmige Stücke. Jetzt werden auch diese Tupfer gesetzt, wie in Painter nur nach einem ersten Treffer im Strich. Im Testprojekt sank die Abweichung beim Körper um rund 10 %, an den Sockenkanten fehlt statt 613 nur noch etwa ein Fünftel.
