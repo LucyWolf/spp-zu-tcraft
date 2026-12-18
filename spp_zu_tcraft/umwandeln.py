@@ -18,8 +18,9 @@ from .masken import Atlas, Nachbau
 from .rueckseiten import Szene
 from .texturecraft import TextureCraft, finden
 
-MAX_AUFLOESUNG = 4096  # größer wird im Speicher zu schwer
-MASKEN_AUFLOESUNG = 2048  # Masken werden so fein ausgerechnet (je Kachel) und dann hochskaliert
+MAX_AUFLOESUNG = 8192
+SPEICHER_GB = 10  # Standard-Grenze für den Arbeitsspeicher beim Rechnen der Masken
+BYTE_JE_PUNKT = 300  # Spitze je Abtastpunkt beim Rechnen der Masken (gemessen ~215, mit Luft)
 KANAELE = ("baseColor", "roughness", "metallic", "height", "normal")
 
 
@@ -140,12 +141,14 @@ def _abdeckung(meshes, mat_index, raster):
 
 
 class Umwandler:
-    def __init__(self, spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None):
+    def __init__(self, spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None,
+                 speicher_gb=SPEICHER_GB):
         self.spp_pfad = spp_pfad
         self.ziel = ziel_pfad
         self.wahl = int(aufloesung or 0)  # 0: je Texture Set wie in Painter
         self.R = self.wahl or 2048
         self.cli = cli
+        self.speicher_gb = max(float(speicher_gb or SPEICHER_GB), 1.0)
         self.melden_fn = melden or (lambda text, anteil=None: print(text, flush=True))
         self.abbrechen = abbrechen or (lambda: False)
         self.bericht = Bericht(ziel=ziel_pfad)
@@ -360,7 +363,7 @@ class Umwandler:
                 raise ValueError(tr("Painter hat kein fertiges Ergebnis gespeichert"))
             # Masken: Painter speichert sie als Malschritte (Füllklicks, Pinselstriche, Radierer); daraus wird
             # je Ebene die gemalte Form ausgerechnet.
-            self._masken(nodes, mat_index, raster, sb)
+            self._masken(nodes, mat_index, raster, sb, mat.aufloesung)
             # Relief (Höhe/Normal) aus dem Ergebnis ganz unten, falls vorhanden
             relief = None
             h = E.get("height")
@@ -406,48 +409,85 @@ class Umwandler:
             except Exception as e2:
                 sb.fehler += "; " + tr("auch das fertige Bild ging nicht: %s") % e2
 
-    def _masken(self, nodes, mat_index, raster, sb):
-        """Jeder Ebene mit Maske ihre Form aus Painters Malschritten geben (``maskenbild``)."""
+    def _streifen(self, mat_index, raster, Rm):
+        """In wie viele Streifen die Masken geteilt werden, damit die Rechnung in die Speichergrenze passt.
+        Mehr Streifen heißt: weniger Speicher, aber länger, weil jeder Streifen alle Malschritte abspielt."""
+        probe = Atlas(self.spp.meshes, mat_index, Raster(raster.kacheln, 256))
+        punkte = len(probe.f) * (Rm / 256.0) ** 2
+        return max(1, int(np.ceil(punkte * BYTE_JE_PUNKT / (self.speicher_gb * 1e9))))
+
+    def _masken(self, nodes, mat_index, raster, sb, painter_R=0):
+        """Jeder Ebene mit Maske ihre Form aus Painters Malschritten geben (``maskenbild``). Gerechnet wird so fein,
+        wie Painter das Set hat (mindestens in der gewählten Auflösung), und dann auf die gewählte gebracht."""
         mit = [n for n in zl.alle(nodes) if n["hatMaske"] or _bildquellen(n)]
         if not mit:
             return
-        Rm = min(raster.R, MASKEN_AUFLOESUNG)
-        atlas = Atlas(self.spp.meshes, mat_index, Raster(raster.kacheln, Rm))
-        nb = Nachbau(atlas)
+        Rm = min(max(raster.R, int(painter_R or 0)), MAX_AUFLOESUNG)
+        H = raster.nv * Rm
         groesse = (raster.nu * raster.R, raster.nv * raster.R)
-
-        def hoch(b):
-            if Rm == raster.R:
-                return b
-            return np.asarray(Image.fromarray(np.ascontiguousarray(b, np.float32), "F").resize(groesse, Image.BILINEAR))
-
-        for i, n in enumerate(mit):
-            self.melden(tr("Masken: %s – %s") % (sb.name, n["name"]))
-            m = None
-            if n["hatMaske"]:
-                m, hinweise = nb.maske(n["roh"])
-                n["hinweise"].extend(hinweise)
-            # eingebettete Bilder dorthin legen, wo Painter sie zeigt; wo das Bild durchsichtig ist, liegt die Ebene nicht
-            alpha = None
+        streifen = min(self._streifen(mat_index, raster, Rm), max(H // 64, 1))
+        if streifen > 1:
+            sb.hinweise.append(tr("Masken in %d Teilen gerechnet (Speichergrenze %g GB)") % (streifen, self.speicher_gb))
+        rand = max(32, Rm // 16)  # Überlappung, damit Weichzeichnen und Verwischen an den Streifenrändern stimmen
+        grenzen = np.linspace(0, H, streifen + 1).astype(int)
+        masken, bilder = {}, {}
+        for k in range(streifen):
+            y0, y1 = int(grenzen[k]), int(grenzen[k + 1])
+            zeilen = None if streifen == 1 else (max(0, y0 - rand), min(H, y1 + rand))
+            atlas = Atlas(self.spp.meshes, mat_index, Raster(raster.kacheln, Rm), zeilen)
+            nb = Nachbau(atlas)
             gelegt = {}
-            for ch, (fuellung, adr) in _bildquellen(n).items():
-                rgba = self.spp.bild(adr)
-                if rgba is None:
-                    continue
-                schluessel = (id(fuellung), adr)
-                if schluessel not in gelegt:
+            for n in mit:
+                teil = "" if streifen == 1 else " (%d/%d)" % (k + 1, streifen)
+                self.melden(tr("Masken: %s – %s") % (sb.name, n["name"]) + teil)
+                if n["hatMaske"]:
+                    m, hinweise = nb.maske(n["roh"])
+                    n["hinweise"].extend(hinweise)
+                    if m is not None:
+                        # halbe Genauigkeit reicht für Masken und spart bei vielen Ebenen viel Speicher
+                        ziel = masken.setdefault(id(n), np.zeros(m.shape, np.float16))
+                        ziel[y0:y1] = m[y0:y1]
+                # eingebettete Bilder dorthin legen, wo Painter sie zeigt
+                for ch, (fuellung, adr) in _bildquellen(n).items():
+                    schluessel = (id(fuellung), adr)
+                    if schluessel in gelegt:
+                        continue
+                    rgba = self.spp.bild(adr)
+                    if rgba is None:
+                        continue
                     b, hinweise = nb.bild(fuellung, rgba)
                     n["hinweise"].extend(hinweise)
-                    gelegt[schluessel] = np.stack([hoch(b[..., k]) for k in range(4)], -1)
-                b = gelegt[schluessel]
+                    gelegt[schluessel] = True
+                    ziel = bilder.setdefault(schluessel, np.zeros(b.shape, np.float16))
+                    ziel[y0:y1] = b[y0:y1]
+            del atlas, nb
+
+        def auf_groesse(b):
+            if b.shape[1] == groesse[0] and b.shape[0] == groesse[1]:
+                return b
+            # feiner gerechnet: gemittelt verkleinern, das glättet die Kanten
+            art = Image.BOX if b.shape[0] > groesse[1] else Image.BILINEAR
+            return np.asarray(Image.fromarray(np.ascontiguousarray(b, np.float32), "F").resize(groesse, art))
+
+        fertig = {}
+        for n in mit:
+            alpha = None
+            for ch, (fuellung, adr) in _bildquellen(n).items():
+                schluessel = (id(fuellung), adr)
+                if schluessel not in bilder:
+                    continue
+                if schluessel not in fertig:
+                    fertig[schluessel] = np.stack([auf_groesse(bilder[schluessel][..., c]) for c in range(4)], -1)
+                b = fertig[schluessel]
                 farbe = (np.clip(b[..., :3], 0, 1) * 255 + 0.5).astype(np.uint8)
                 if ch != "baseColor":
                     farbe = np.asarray(Image.fromarray(farbe, "RGB").convert("L"))
                 n.setdefault("platziert", {})[ch] = farbe
                 if alpha is None or ch == "baseColor":
                     alpha = b[..., 3]
+            m = masken.pop(id(n), None)
             if m is not None:
-                m = hoch(m)
+                m = auf_groesse(m)
             if alpha is not None:
                 m = alpha if m is None else m * alpha
             if m is not None:
@@ -724,5 +764,6 @@ class Umwandler:
         return abw, fa, gesamt, ra
 
 
-def umwandeln(spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None) -> Bericht:
-    return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen).los()
+def umwandeln(spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None,
+              speicher_gb=SPEICHER_GB) -> Bericht:
+    return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen, speicher_gb).los()

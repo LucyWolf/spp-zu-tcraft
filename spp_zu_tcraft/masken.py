@@ -155,7 +155,9 @@ class _Bund:
 class Atlas:
     """Die Flächen eines Texture Sets im UV-Raster: zu jedem Pixel die Fläche und der Punkt auf dem Modell."""
 
-    def __init__(self, meshes, mat_index, raster):
+    def __init__(self, meshes, mat_index, raster, zeilen=None):
+        """zeilen=(y0, y1): nur Abtastpunkte für diese Pixelzeilen anlegen (Streifen, wenn der Speicher knapp ist).
+        Alle Flächen bleiben bekannt, nur ihre Punkte außerhalb fehlen."""
         R = raster.R
         self.R, self.nv = R, raster.nv
         self.H, self.W = raster.nv * R, raster.nu * R
@@ -217,10 +219,13 @@ class Atlas:
                 self.ids_bild = ids.reshape(self.H, self.W)
             px = np.nonzero(ids)[0]
             fl = ids[px] - 1
-            s_pix.append(px)
-            s_f.append(fl)
             hat = np.zeros(nf, bool)
             hat[fl] = True
+            if zeilen is not None:
+                drin = (px >= zeilen[0] * self.W) & (px < zeilen[1] * self.W)
+                px, fl = px[drin], fl[drin]
+            s_pix.append(px)
+            s_f.append(fl)
             # wer hier ganz verdeckt wurde, kommt in die nächste Lage (ganz winzige Flächen bleiben ohne Pixel)
             naechste = offen[~hat[offen]]
             if lage > 0 and len(naechste) == len(offen):
@@ -234,37 +239,42 @@ class Atlas:
             m = (pa[klein] + pb[klein] + pc[klein]) / 3
             x = np.clip(m[:, 0].astype(np.int64), 0, self.W - 1)
             y = np.clip(m[:, 1].astype(np.int64), 0, self.H - 1)
-            s_pix.append(y * self.W + x)
-            s_f.append(klein)
+            drin = np.ones(len(y), bool) if zeilen is None else (y >= zeilen[0]) & (y < zeilen[1])
+            s_pix.append((y * self.W + x)[drin])
+            s_f.append(klein[drin])
         self.sidx = np.concatenate(s_pix).astype(np.int64)    # Pixel je Abtastpunkt (flach)
         self.f = np.concatenate(s_f).astype(np.int32)          # Fläche je Abtastpunkt
         self.idx, self.spix = np.unique(self.sidx, return_inverse=True)  # Pixel mit Fläche, Abtastpunkt -> Pixel
         self.spix = self.spix.astype(np.int64)
-        y, x = np.divmod(self.sidx, self.W)
-        q = np.c_[x + 0.5, y + 0.5]
-        a, b, c = pa[self.f], pb[self.f], pc[self.f]
-        v0, v1, v2 = b - a, c - a, q - a
-        d00 = (v0 * v0).sum(1)
-        d01 = (v0 * v1).sum(1)
-        d11 = (v1 * v1).sum(1)
-        d20 = (v2 * v0).sum(1)
-        d21 = (v2 * v1).sum(1)
-        den = d00 * d11 - d01 * d01
-        den = np.where(np.abs(den) < 1e-20, 1.0, den)
-        l1 = np.clip((d11 * d20 - d01 * d21) / den, 0, 1)
-        l2 = np.clip((d00 * d21 - d01 * d20) / den, 0, 1)
-        s = l1 + l2
-        zu = s > 1
-        l1[zu] /= s[zu]
-        l2[zu] /= s[zu]
-        l0 = 1 - l1 - l2
-        self.p = (l0[:, None] * self.A[self.f] + l1[:, None] * self.B[self.f] + l2[:, None] * self.C[self.f]).astype(np.float32)
-        # geglättete Normale je Abtastpunkt (in Stücken, damit große Sets wenig Speicher brauchen)
-        self.sn = np.empty((len(self.f), 3), np.float32)
-        for i in range(0, len(self.f), 1 << 21):
+        # Punkt und geglättete Normale je Abtastpunkt, in Stücken: auf einmal bräuchte das bei 4096 und mehr
+        # ein Vielfaches des Speichers, den der fertige Atlas belegt
+        n_s = len(self.f)
+        self.p = np.empty((n_s, 3), np.float32)
+        self.sn = np.empty((n_s, 3), np.float32)
+        for i in range(0, n_s, 1 << 21):
             j = slice(i, i + (1 << 21))
-            en = self.ecken_n[self.f[j]]
-            x = l0[j, None] * en[:, 0] + l1[j, None] * en[:, 1] + l2[j, None] * en[:, 2]
+            f = self.f[j]
+            y, x = np.divmod(self.sidx[j], self.W)
+            q = np.c_[x + 0.5, y + 0.5]
+            a, b, c = pa[f], pb[f], pc[f]
+            v0, v1, v2 = b - a, c - a, q - a
+            d00 = (v0 * v0).sum(1)
+            d01 = (v0 * v1).sum(1)
+            d11 = (v1 * v1).sum(1)
+            d20 = (v2 * v0).sum(1)
+            d21 = (v2 * v1).sum(1)
+            den = d00 * d11 - d01 * d01
+            den = np.where(np.abs(den) < 1e-20, 1.0, den)
+            l1 = np.clip((d11 * d20 - d01 * d21) / den, 0, 1)
+            l2 = np.clip((d00 * d21 - d01 * d20) / den, 0, 1)
+            s_ = l1 + l2
+            zu = s_ > 1
+            l1[zu] /= s_[zu]
+            l2[zu] /= s_[zu]
+            l0 = 1 - l1 - l2
+            self.p[j] = l0[:, None] * self.A[f] + l1[:, None] * self.B[f] + l2[:, None] * self.C[f]
+            en = self.ecken_n[f]
+            x = l0[:, None] * en[:, 0] + l1[:, None] * en[:, 1] + l2[:, None] * en[:, 2]
             self.sn[j] = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)
         # Größe eines Pixels auf dem Modell (je Fläche)
         e1, e2 = pb - pa, pc - pa
@@ -426,9 +436,24 @@ class Nachbau:
         else:
             drin &= np.all((t >= 0) & (t < 1), 1)  # nicht wiederholt: außerhalb liegt nichts
         h, w = rgba.shape[:2]
-        x = np.clip((t[:, 0] * w).astype(np.int64), 0, w - 1)
-        y = np.clip(((1 - t[:, 1]) * h).astype(np.int64), 0, h - 1)  # Bildzeile 0 ist oben
-        probe = rgba[y, x].astype(np.float32) / 255.0
+        # bilinear zwischen den vier nächsten Bildpixeln, wie Painter das Bild ausliest
+        fx = t[:, 0] * w - 0.5
+        fy = (1 - t[:, 1]) * h - 0.5  # Bildzeile 0 ist oben
+        x0, y0 = np.floor(fx), np.floor(fy)
+        ax, ay = (fx - x0).astype(np.float32)[:, None], (fy - y0).astype(np.float32)[:, None]
+        wrap = bool(fuellung.get("uvSamplingWrap"))
+
+        def px(xx, yy):
+            xx = (xx % w) if wrap else np.clip(xx, 0, w - 1)
+            yy = (yy % h) if wrap else np.clip(yy, 0, h - 1)
+            return rgba[yy.astype(np.int64), xx.astype(np.int64)].astype(np.float32)
+
+        probe = np.empty((len(t), rgba.shape[2]), np.float32)
+        for i in range(0, len(t), 1 << 21):  # in Stücken, sonst vier große Zwischenbilder auf einmal
+            j = slice(i, i + (1 << 21))
+            xa, ya, bx, by = x0[j], y0[j], ax[j], ay[j]
+            probe[j] = ((px(xa, ya) * (1 - bx) + px(xa + 1, ya) * bx) * (1 - by)
+                        + (px(xa, ya + 1) * (1 - bx) + px(xa + 1, ya + 1) * bx) * by) / 255.0
         probe[~drin, 3] = 0.0
         # je Pixel: Alpha der stärksten Probe (bei überlappenden UVs zeigt Painter das Bild auf beiden Seiten),
         # Farbe nach Alpha gemittelt
@@ -585,13 +610,27 @@ class Nachbau:
                         kopien.append(P.copy())
                 teile = [self._strich_3d(st, pkt, groesse, raum, kopien, culling)]
             for sel in teile:
-                if sel is None or not len(sel):
+                if sel is None:
                     continue
-                sel = np.unique(a.spix[sel])  # Abtastpunkte -> Pixel
-                if radierer:
-                    wert[sel] *= (1 - deck)
+                if isinstance(sel, tuple):  # (Abtastpunkte, Deckung 0..1 am geglätteten Rand)
+                    sel, dk = sel
                 else:
-                    wert[sel] = wert[sel] * (1 - deck) + farbe * deck
+                    dk = None
+                if not len(sel):
+                    continue
+                if dk is None:
+                    sel = np.unique(a.spix[sel])  # Abtastpunkte -> Pixel
+                    d_ = deck
+                else:
+                    # je Pixel die größte Deckung seiner Abtastpunkte
+                    je_px = np.zeros(len(a.idx), np.float32)
+                    np.maximum.at(je_px, a.spix[sel], dk.astype(np.float32))
+                    sel = np.nonzero(je_px > 0)[0]
+                    d_ = deck * je_px[sel]
+                if radierer:
+                    wert[sel] *= (1 - d_)
+                else:
+                    wert[sel] = wert[sel] * (1 - d_) + farbe * d_
 
     def _radius_welt(self, groesse, raum):
         # Painter speichert das Modell auf etwa Radius 1 gebracht; die Pinselgröße ist dort ein Durchmesser
@@ -746,7 +785,7 @@ class Nachbau:
             m2, n2 = _kopiert(mitte, nm, K)
             alle_m.append(m2)
             alle_n.append(n2)
-        return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling)
+        return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling, weich=True)
 
     def _tupfer_folge(self, st, pkt, schritt, daneben=False):
         """Die Tupfer eines 3D-Strichs in ihrer Reihenfolge, `schritt` weit auseinander: Orte, Normalen, UV.
@@ -872,7 +911,8 @@ class Nachbau:
         if len(lager) >= 3:
             lager.pop(next(iter(lager)))
         p = self.a.p
-        lo = p.min(0).astype(np.float64)
+        # Ursprung am ganzen Modell, nicht an den Punkten: so liegt das Gitter in jedem Streifen gleich
+        lo = (np.minimum(np.minimum(self.a.A.min(0), self.a.B.min(0)), self.a.C.min(0)) - zelle).astype(np.float64)
         ij = np.floor((p - lo.astype(np.float32)) / np.float32(zelle)).astype(np.int64) + 1
         dim = ij.max(0) + 2
         schl = (ij[:, 0] * dim[1] + ij[:, 1]) * dim[2] + ij[:, 2]
@@ -881,19 +921,38 @@ class Nachbau:
         g = lager[zelle] = (zelle, lo, dim, schl[ordnung], ordnung)
         return g
 
-    def _tupfer(self, mitte, nm, r, culling):
-        """Abtastpunkte, die runde Tupfer (Mitten, Normalen, Radius r) erreichen (siehe _reichweite)."""
-        treffer = [pt for _, pt, _ in self._reichweite(mitte, nm, r, culling)]
-        return np.unique(np.concatenate(treffer)) if treffer else None
+    def _tupfer(self, mitte, nm, r, culling, weich=False):
+        """Abtastpunkte, die runde Tupfer (Mitten, Normalen, Radius r) erreichen (siehe _reichweite). Mit `weich`
+        (Punkte, Deckung): am Rand über ein Pixel geglättet, wie Painter seine Tupfer zeichnet, statt treppig."""
+        if not weich:
+            treffer = [pt for _, pt, _ in self._reichweite(mitte, nm, r, culling)]
+            return np.unique(np.concatenate(treffer)) if treffer else None
+        pts, dks = [], []
+        for _, pt, weit in self._reichweite(mitte, nm, r, culling, weich=True):
+            px = self.a.pixelgroesse[self.a.f[pt]]
+            pts.append(pt)
+            dks.append(np.clip((1 - weit) * r / np.maximum(px, 1e-12) + 0.5, 0, 1))
+        if not pts:
+            return None
+        pt, dk = np.concatenate(pts), np.concatenate(dks)
+        if not len(pt):
+            return None
+        # je Abtastpunkt die größte Deckung
+        ordnung = np.lexsort((-dk, pt))
+        pt, dk = pt[ordnung], dk[ordnung]
+        erst = np.r_[True, pt[1:] != pt[:-1]]
+        return pt[erst], dk[erst]
 
-    def _reichweite(self, mitte, nm, r, culling):
+    def _reichweite(self, mitte, nm, r, culling, weich=False):
         """Liefert stückweise (Tupfer, Abtastpunkt, Abstand/r) für alles, was runde Tupfer erreichen. Der Abstand zählt
         entlang der Oberfläche; eine Fläche neben der Oberfläche des Tupfers (ein Blatt hinter einem anderen) wird mit
         jedem Stück Abstand schwerer erreicht. Mit Culling (Anteil einer halben Drehung) nur Flächen, deren Normale
         weniger als diesen Winkel von der des Tupfers abweicht."""
         a = self.a
         # Würfel auf Zweierpotenzen gerundet: wenige Gitter für alle Pinselgrößen
-        zelle = float(2.0 ** np.ceil(np.log2(r * 1.42)))
+        # weich: ein halbes Pixel über den Rand hinaus (für die Glättung)
+        rand = 0.5 * float(np.percentile(a.pixelgroesse, 99)) if weich else 0.0
+        zelle = float(2.0 ** np.ceil(np.log2((r + rand) * 1.42)))
         _, lo, dim, schl, ordnung = self._gitter(zelle)
         grenze = None if culling is None else np.cos(np.clip(culling, 0, 1) * np.pi)
         ij = np.floor((mitte - lo) / zelle).astype(np.int64) + 1
@@ -921,7 +980,7 @@ class Nachbau:
             d = a.p[pt] - mitte[welcher].astype(np.float32)
             if grenze is not None and grenze >= 0:
                 # mit Culling liegt alles Erreichbare höchstens √5·r weit weg
-                nah = np.einsum("ij,ij->i", d, d) <= np.float32(5 * r * r)
+                nah = np.einsum("ij,ij->i", d, d) <= np.float32(5 * (r + rand) ** 2)
                 pt, d, welcher = pt[nah], d[nah], welcher[nah]
             d = d.astype(np.float64)
             n = nm[welcher]
@@ -932,7 +991,10 @@ class Nachbau:
             kurve = np.where(halb > 1e-3, flach * np.sqrt(np.maximum(1 - halb * halb, 0)) / np.maximum(halb, 1e-3), 0)
             neben = np.minimum(np.maximum(np.abs(entlang) - kurve, 0) / r, 1)
             weit = flach / np.maximum(halb, 0.05) / r * (1 - np.minimum(neben, 0.999999) ** 2) ** -0.85
-            ok = (neben < 1) & (weit <= 1)
+            if weich:
+                ok = (neben < 1) & (weit <= 1 + 0.5 * a.pixelgroesse[a.f[pt]] / r)
+            else:
+                ok = (neben < 1) & (weit <= 1)
             if grenze is not None:
                 ok &= dreh >= grenze
             yield welcher[ok], pt[ok], weit[ok]
@@ -1223,11 +1285,14 @@ def _auffuellen(bild, belegt, n):
             break
         summe = np.zeros_like(bild)
         anz = np.zeros(bild.shape, np.float32)
-        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            b = np.roll(np.roll(belegt, dy, 0), dx, 1)
-            v = np.roll(np.roll(bild, dy, 0), dx, 1)
-            summe += np.where(b, v, 0)
-            anz += b
+        # Nachbarn oben, unten, links, rechts, ohne über den Bildrand herumzugreifen
+        for z, q in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
+                     ((slice(None, -1), slice(None)), (slice(1, None), slice(None))),
+                     ((slice(None), slice(1, None)), (slice(None), slice(None, -1))),
+                     ((slice(None), slice(None, -1)), (slice(None), slice(1, None)))):
+            b = belegt[q]
+            summe[z] += np.where(b, bild[q], 0)
+            anz[z] += b
         neu = frei & (anz > 0)
         bild = np.where(neu, summe / np.maximum(anz, 1), bild)
         belegt = belegt | neu

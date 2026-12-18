@@ -8,7 +8,7 @@ import traceback
 from PySide6.QtCore import QObject, QSettings, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QToolButton,
+                               QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QToolButton,
                                QVBoxLayout, QWidget)
 
 from . import VERSION
@@ -104,12 +104,12 @@ class Fenster(QMainWindow):
         zeile = QHBoxLayout()
         zeile.addWidget(QLabel(tr("Auflösung:")))
         self.aufl = QComboBox()
-        for r in (1024, 2048, 4096):
+        for r in (1024, 2048, 4096, 8192):
             self.aufl.addItem("%d × %d" % (r, r), r)
         self.aufl.addItem(tr("wie in Painter (viel Grafikspeicher)"), 0)
         self.aufl.setToolTip(tr("TextureCraft hält alle Ebenen eines Sets im Grafikspeicher. Große Sets mit vielen "
                                 "Ebenen in 4096 brauchen mehr als 12 GB und lassen sich dann nicht anzeigen."))
-        gemerkt = int(self.einst.value("aufloesung_stufe", 2048))
+        gemerkt = int(self.einst.value("aufloesung_stufe", 0))
         self.aufl.setCurrentIndex(max(0, self.aufl.findData(gemerkt)))
         zeile.addWidget(self.aufl)
         zeile.addStretch(1)
@@ -274,6 +274,7 @@ class Fenster(QMainWindow):
         R = self.aufl.currentData()
         self.einst.setValue("aufloesung_stufe", R)
         spp, cli = self.spp, self.cli
+        speicher = float(self.einst.value("speicher_gb", 10))
         self.bericht.clear()
         self.ordner_knopf.setVisible(False)
         self.los_knopf.setEnabled(False)
@@ -287,7 +288,7 @@ class Fenster(QMainWindow):
             from .umwandeln import umwandeln
             return umwandeln(spp, ziel, R, cli,
                              melden=lambda text, anteil=None: arb.stand.emit(text, -1.0 if anteil is None else anteil),
-                             abbrechen=lambda: arb.stopp)
+                             abbrechen=lambda: arb.stopp, speicher_gb=speicher)
         self._starten(aufgabe, self._fertig, self._fehler, self._stand)
 
     def _stand(self, text, anteil):
@@ -364,6 +365,19 @@ class Einstellungen(QDialog):
         self.sprache.setCurrentIndex(0 if texte.ENGLISCH else 1)
         self.sprache.currentIndexChanged.connect(self.sprache_gewaehlt)
         zeile.addWidget(self.sprache)
+        zeile.addStretch(1)
+        lay.addLayout(zeile)
+
+        zeile = QHBoxLayout()
+        zeile.addWidget(QLabel(tr("Arbeitsspeicher zum Rechnen:")))
+        self.speicher = QSpinBox()
+        self.speicher.setRange(2, 512)
+        self.speicher.setSuffix(" GB")
+        self.speicher.setValue(int(float(QSettings().value("speicher_gb", 10))))
+        self.speicher.setToolTip(tr("So viel Arbeitsspeicher darf das Rechnen der Masken höchstens brauchen. Reicht "
+                                    "er nicht, wird in Teilen gerechnet: gleiches Ergebnis, dauert länger."))
+        self.speicher.valueChanged.connect(lambda v: QSettings().setValue("speicher_gb", int(v)))
+        zeile.addWidget(self.speicher)
         zeile.addStretch(1)
         lay.addLayout(zeile)
 

@@ -12,6 +12,10 @@ _EN = {
         "TextureCraft keeps all layers of a set in GPU memory. Large sets with many layers at 4096 need more than 12 GB and then cannot be shown.",
     "Name nicht übernommen: %s": "Name not taken over: %s",
     "Auflösung %d auf %d begrenzt": "Resolution %d limited to %d",
+    "Masken in %d Teilen gerechnet (Speichergrenze %g GB)": "Masks computed in %d parts (memory limit %g GB)",
+    "Arbeitsspeicher zum Rechnen:": "Memory for computing:",
+    "So viel Arbeitsspeicher darf das Rechnen der Masken höchstens brauchen. Reicht er nicht, wird in Teilen gerechnet: gleiches Ergebnis, dauert länger.":
+        "The most memory computing the masks may use. If it is not enough, the work is done in parts: same result, takes longer.",
     "TextureCraft:": "TextureCraft:",
     "wird gesucht …": "searching …",
     "nicht gefunden": "not found",

@@ -40,9 +40,11 @@ def main():
                                  description="Convert a Substance Painter project (.spp) into a TextureCraft project (.tcraft)")
     ap.add_argument("spp")
     ap.add_argument("ziel", nargs="?")
-    ap.add_argument("--aufloesung", "--resolution", type=int, default=2048, choices=[0, 512, 1024, 2048, 4096],
+    ap.add_argument("--aufloesung", "--resolution", type=int, default=0, choices=[0, 512, 1024, 2048, 4096, 8192],
                     help="0: per texture set as in Painter (needs a lot of GPU memory)")
     ap.add_argument("--texturecraft", help="TextureCraft: program, AppImage or texturecraft-cli")
+    ap.add_argument("--speicher", "--memory", type=float, default=10,
+                    help="memory limit in GB for computing masks (default 10); less memory takes longer")
     a = ap.parse_args(args)
     from . import texte
     texte.setzen(os.environ.get("SPP_ZU_TCRAFT_SPRACHE", "en"))
@@ -51,7 +53,7 @@ def main():
 
     def melden(text, anteil=None):
         print(("[%3d %%] " % round(anteil * 100) if anteil is not None else "        ") + text, flush=True)
-    b = umwandeln(a.spp, ziel, a.aufloesung, a.texturecraft, melden)
+    b = umwandeln(a.spp, ziel, a.aufloesung, a.texturecraft, melden, speicher_gb=a.speicher)
     print()
     print(b.text())
     return 0

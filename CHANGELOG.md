@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.16
+
+**Masken in Painters Auflösung statt immer 2048.** Die Masken wurden bisher höchstens in 2048 gerechnet und für 4096 hochskaliert. Kanten wurden dadurch treppig, jede Stufe zwei Pixel groß. Jetzt rechnet das Tool sie so fein, wie Painter das Set hat, und verkleinert sie bei kleinerer Wahl gemittelt. Im Testprojekt in 4096 sank die Abweichung zu Painter beim Körper um 35 %, bei Ohren und Schwänzen um 10–50 %.
+*Masks are computed at Painter's own resolution (no longer capped at 2048 and scaled up), so edges at 4096 are no longer stair-stepped.*
+
+**Weiche Pinselkanten.** Ein Tupfer galt an einer Stelle bisher als ganz drin oder ganz draußen. Jetzt hat sein Rand einen Übergang über ein Pixel, wie in Painter.
+*Brush dabs get a one-pixel soft edge as in Painter instead of a hard cut.*
+
+**Speichergrenze einstellbar, Standard 10 GB.** Unter ⚙ steht, wie viel Arbeitsspeicher das Rechnen der Masken brauchen darf (Kommandozeile: `--speicher`). Braucht ein Set mehr, wird es in Streifen gerechnet: gleiches Ergebnis, dauert länger. Einzige Ausnahme: Verwischen zieht Farbe entlang des ganzen Strichs und kann an einer Streifengrenze leicht anders ausfallen. Außerdem braucht der Aufbau selbst bei 4096 rund 5 GB weniger als vorher.
+*Memory limit under ⚙ (default 10 GB, `--memory`). Sets that need more are computed in strips: same result, takes longer.*
+
+**Auflösung „wie in Painter“ ist Standard, 8192 wählbar.** Bisher war 2048 voreingestellt, auch wenn das Projekt in Painter 4096 hat.
+*“As in Painter” is now the default resolution; 8192 can be chosen.*
+
+**Eingebettete Bilder bilinear ausgelesen.** Bilder in Füllungen wurden Pixel für Pixel ohne Zwischenwerte gelesen; Painter mischt zwischen den Nachbarpixeln. Bei 4096 fiel das an feinen Mustern (etwa Iris-Fasern) auf.
+*Images in fills are sampled bilinearly as in Painter.*
+
 ## 1.0.15
 
 **Fellkanten: Tupfer neben dem Modell richtig ausgerichtet.** Seit 1.0.14 malen Tupfer weiter, deren Pinselmitte neben dem Modell liegt. Sie zeigten dabei zur Kamera und reichten dadurch über die Kante hinaus, an anderen Stellen nicht weit genug: An Sockenkanten blieben Schlitze, am Innenbein malte Weiß über Schwarz. Jetzt behalten sie die Ausrichtung des letzten Treffers. An der Sockenkante im Testprojekt fehlt damit praktisch nichts mehr; die Abweichung beim Körper sank gegenüber 1.0.13 um gut ein Fünftel.
