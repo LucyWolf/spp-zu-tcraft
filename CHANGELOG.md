@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.19
+
+**Verwischen fiel beim Rechnen in Streifen ganz weg.** Braucht ein Set mehr Speicher als eingestellt (Standard 10 GB), rechnet das Tool es in Streifen. Erreichte dabei ein Verwisch-Tupfer im aktuellen Streifen keinen einzigen Punkt, brach der ganze Verwisch-Schritt der Ebene ab („mask step Smudge failed: attempt to get argmin of an empty sequence“). Die Maske blieb dann unverwischt, an Fellkanten sah man das als Zacken und Kerben. Jetzt wird so ein Tupfer übersprungen. In Streifen und am Stück gerechnet weicht im Testprojekt nur noch eine Maske an 568 Pixeln am Streifenrand leicht ab.
+*Smudge no longer fails as a whole when a set is computed in strips and a dab reaches nothing in the current strip; such dabs are skipped.*
+
 ## 1.0.18
 
 **Pinselstriche schneller: Stelle unter dem Stift gezielter gesucht.** Für jeden Punkt eines Strichs wurden bisher alle Dreiecke des Modells darauf geprüft, ob sie unter dem Stift liegen. Jetzt sucht das Tool einmal je Strich die Dreiecke im Bereich des Strichs heraus und prüft nur diese. Dazu merkt es sich mehr Pinselgrößen und Kameraansichten, statt sie beim Rechnen auf mehreren Kernen ständig neu aufzubauen. Ergebnis bitgenau gleich; im Testprojekt in 4096 der Körper 427 → 304 s (gemessen, während der Rechner noch etwas anderes rechnete).

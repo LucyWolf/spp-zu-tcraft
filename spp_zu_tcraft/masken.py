@@ -1131,6 +1131,8 @@ class Nachbau:
                     if not teile:
                         return None
                     pt = np.concatenate([t[1] for t in teile])
+                    if not len(pt):
+                        return None  # erreicht nichts (beim Rechnen in Streifen: alles liegt in einem anderen)
                     weit = np.concatenate([t[2] for t in teile])
                     # Mitte im Texturraum: das Pixel des nächsten Abtastpunkts
                     k = int(np.argmin(np.linalg.norm(a.p[pt] - m_[i].astype(np.float32), axis=1)))
