@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 from . import zerlegen as zl
 from .texte import tr
 from .spp import SppDatei, obj_schreiben
-from .masken import Atlas, Nachbau
+from .masken import Atlas, Nachbau, kerne_setzen as masken_kerne_setzen
 from .rueckseiten import Szene
 from .texturecraft import TextureCraft, finden
 
@@ -142,8 +142,9 @@ def _abdeckung(meshes, mat_index, raster):
 
 class Umwandler:
     def __init__(self, spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None,
-                 speicher_gb=SPEICHER_GB):
+                 speicher_gb=SPEICHER_GB, kerne=0):
         self.spp_pfad = spp_pfad
+        masken_kerne_setzen(kerne)
         self.ziel = ziel_pfad
         self.wahl = int(aufloesung or 0)  # 0: je Texture Set wie in Painter
         self.R = self.wahl or 2048
@@ -765,5 +766,5 @@ class Umwandler:
 
 
 def umwandeln(spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None,
-              speicher_gb=SPEICHER_GB) -> Bericht:
-    return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen, speicher_gb).los()
+              speicher_gb=SPEICHER_GB, kerne=0) -> Bericht:
+    return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen, speicher_gb, kerne).los()

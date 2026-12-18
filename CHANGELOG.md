@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.20
+
+**Zahl der Prozessorkerne einstellbar.** Seit 1.0.17 rechnen die Masken auf allen Kernen bis auf zwei. Wer nebenher arbeiten will oder einen schwächeren Rechner hat, stellt unter ⚙ „Prozessorkerne zum Rechnen“ weniger ein (Kommandozeile: `--kerne`). „Automatisch“ bleibt der Standard. Weniger Kerne rechnen langsamer, das Ergebnis ist dasselbe.
+*CPU cores for computing are adjustable under ⚙ (`--cores`); automatic (all but two) stays the default.*
+
 ## 1.0.19
 
 **Verwischen fiel beim Rechnen in Streifen ganz weg.** Braucht ein Set mehr Speicher als eingestellt (Standard 10 GB), rechnet das Tool es in Streifen. Erreichte dabei ein Verwisch-Tupfer im aktuellen Streifen keinen einzigen Punkt, brach der ganze Verwisch-Schritt der Ebene ab („mask step Smudge failed: attempt to get argmin of an empty sequence“). Die Maske blieb dann unverwischt, an Fellkanten sah man das als Zacken und Kerben. Jetzt wird so ein Tupfer übersprungen. In Streifen und am Stück gerechnet weicht im Testprojekt nur noch eine Maske an 568 Pixeln am Streifenrand leicht ab.

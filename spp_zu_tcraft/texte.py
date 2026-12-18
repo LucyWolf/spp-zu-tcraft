@@ -16,6 +16,10 @@ _EN = {
     "Arbeitsspeicher zum Rechnen:": "Memory for computing:",
     "So viel Arbeitsspeicher darf das Rechnen der Masken höchstens brauchen. Reicht er nicht, wird in Teilen gerechnet: gleiches Ergebnis, dauert länger.":
         "The most memory computing the masks may use. If it is not enough, the work is done in parts: same result, takes longer.",
+    "Prozessorkerne zum Rechnen:": "CPU cores for computing:",
+    "automatisch": "automatic",
+    "So viele Kerne rechnen die Masken gleichzeitig. Automatisch: alle bis auf zwei, damit der Rechner bedienbar bleibt. Weniger Kerne: langsamer, gleiches Ergebnis.":
+        "This many cores compute the masks at once. Automatic: all but two, so the computer stays usable. Fewer cores: slower, same result.",
     "TextureCraft:": "TextureCraft:",
     "wird gesucht …": "searching …",
     "nicht gefunden": "not found",

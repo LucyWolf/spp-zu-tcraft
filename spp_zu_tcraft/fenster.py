@@ -275,6 +275,7 @@ class Fenster(QMainWindow):
         self.einst.setValue("aufloesung_stufe", R)
         spp, cli = self.spp, self.cli
         speicher = float(self.einst.value("speicher_gb", 10))
+        kerne = int(self.einst.value("kerne", 0) or 0)
         self.bericht.clear()
         self.ordner_knopf.setVisible(False)
         self.los_knopf.setEnabled(False)
@@ -288,7 +289,7 @@ class Fenster(QMainWindow):
             from .umwandeln import umwandeln
             return umwandeln(spp, ziel, R, cli,
                              melden=lambda text, anteil=None: arb.stand.emit(text, -1.0 if anteil is None else anteil),
-                             abbrechen=lambda: arb.stopp, speicher_gb=speicher)
+                             abbrechen=lambda: arb.stopp, speicher_gb=speicher, kerne=kerne)
         self._starten(aufgabe, self._fertig, self._fehler, self._stand)
 
     def _stand(self, text, anteil):
@@ -378,6 +379,19 @@ class Einstellungen(QDialog):
                                     "er nicht, wird in Teilen gerechnet: gleiches Ergebnis, dauert länger."))
         self.speicher.valueChanged.connect(lambda v: QSettings().setValue("speicher_gb", int(v)))
         zeile.addWidget(self.speicher)
+        zeile.addStretch(1)
+        lay.addLayout(zeile)
+
+        zeile = QHBoxLayout()
+        zeile.addWidget(QLabel(tr("Prozessorkerne zum Rechnen:")))
+        self.kerne = QSpinBox()
+        self.kerne.setRange(0, max(os.cpu_count() or 1, 1))
+        self.kerne.setSpecialValueText(tr("automatisch"))
+        self.kerne.setValue(int(QSettings().value("kerne", 0) or 0))
+        self.kerne.setToolTip(tr("So viele Kerne rechnen die Masken gleichzeitig. Automatisch: alle bis auf zwei, "
+                                 "damit der Rechner bedienbar bleibt. Weniger Kerne: langsamer, gleiches Ergebnis."))
+        self.kerne.valueChanged.connect(lambda v: QSettings().setValue("kerne", int(v)))
+        zeile.addWidget(self.kerne)
         zeile.addStretch(1)
         lay.addLayout(zeile)
 

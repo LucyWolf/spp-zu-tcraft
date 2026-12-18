@@ -52,10 +52,12 @@ Resolution: “as in Painter” (default: each set and UV tile gets the size it 
 
 Memory: under ⚙ you set how much RAM computing the masks may use (default 10 GB). If a set needs more, it is computed in parts: same result, takes longer.
 
+CPU cores: masks are computed on all cores but two by default. Under ⚙ you can set fewer, so the computer stays responsive: slower, same result.
+
 ## Command line
 
 ```
-spp-zu-tcraft project.spp [target.tcraft] [--resolution 0] [--memory 10] [--texturecraft PATH]
+spp-zu-tcraft project.spp [target.tcraft] [--resolution 0] [--memory 10] [--cores 0] [--texturecraft PATH]
 ```
 
 From source: `pip install -r requirements.txt`, then `python -m spp_zu_tcraft`.
@@ -120,10 +122,12 @@ Auflösung: „wie in Painter“ (Standard: jedes Set und jede UV-Kachel bekommt
 
 Arbeitsspeicher: Unter ⚙ stellst du ein, wie viel RAM das Rechnen der Masken brauchen darf (Standard 10 GB). Braucht ein Set mehr, wird es in Teilen gerechnet: gleiches Ergebnis, dauert länger.
 
+Prozessorkerne: Die Masken rechnen standardmäßig auf allen Kernen bis auf zwei. Unter ⚙ kannst du weniger einstellen, damit der Rechner flüssig bleibt: langsamer, gleiches Ergebnis.
+
 ## Kommandozeile
 
 ```
-spp-zu-tcraft projekt.spp [ziel.tcraft] [--aufloesung 0] [--speicher 10] [--texturecraft PFAD]
+spp-zu-tcraft projekt.spp [ziel.tcraft] [--aufloesung 0] [--speicher 10] [--kerne 0] [--texturecraft PFAD]
 ```
 
 Aus dem Quellcode: `pip install -r requirements.txt`, dann `python -m spp_zu_tcraft`.

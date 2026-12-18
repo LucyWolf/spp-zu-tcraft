@@ -403,12 +403,24 @@ class Atlas:
         return k if np.isfinite(t[k]) else None
 
 
+KERNE = 0  # eingestellte Zahl der Rechenkerne; 0: automatisch
+
+
+def kerne_setzen(n):
+    """Zahl der Kerne fürs Rechnen festlegen (0: alle bis auf zwei)."""
+    global KERNE
+    KERNE = max(0, int(n or 0))
+
+
 def _kerne():
-    """Wie viele Threads rechnen: alle Kerne bis auf zwei, damit der Rechner bedienbar bleibt."""
+    """Wie viele Threads rechnen: eingestellt, sonst alle Kerne bis auf zwei, damit der Rechner bedienbar bleibt."""
+    if KERNE > 0:
+        return KERNE
     return max(1, (os.cpu_count() or 2) - 2)
 
 
 _POOL = None
+_POOL_N = 0
 _SPERRE = threading.Lock()
 
 
@@ -422,8 +434,13 @@ def _geordnet(fn, dinge, vorlauf=None):
         for d in dinge:
             yield fn(d)
         return
-    if _POOL is None:
-        _POOL = ThreadPoolExecutor(n)
+    global _POOL_N
+    if _POOL is None or _POOL_N != n:
+        with _SPERRE:
+            if _POOL is None or _POOL_N != n:
+                if _POOL is not None:
+                    _POOL.shutdown(wait=False)
+                _POOL, _POOL_N = ThreadPoolExecutor(n), n
     vorlauf = vorlauf or 2 * n
     offen = deque()
     for d in dinge:
