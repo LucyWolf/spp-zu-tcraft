@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.14
+
+**Große Pinselstriche ließen am Rand Lücken.** Fährt man mit einem großen Pinsel an einer Kante entlang, liegt die Mitte des Pinsels oft neben dem Modell, nur sein Rand berührt es. Painter malt dann trotzdem: Der Tupfer hängt so tief im Raum wie der letzte Treffer und färbt, was in seiner Reichweite liegt. Das Tool warf solche Stiftpunkte bisher weg. An Fellkanten, etwa oben an Socken, fehlten dadurch keilförmige Stücke. Jetzt werden auch diese Tupfer gesetzt, wie in Painter nur nach einem ersten Treffer im Strich. Im Testprojekt sank die Abweichung beim Körper um rund 10 %, an den Sockenkanten fehlt statt 613 nur noch etwa ein Fünftel.
+*Brush dabs whose centre misses the model (large brush along an edge) are now painted at the depth of the last hit, as in Painter, instead of being dropped. This closes wedge-shaped gaps at fur edges.*
+
 ## 1.0.13
 
 **Verwischen mit der eingestellten Pinselspitze.** Painters Spitzen-Generator „shape“ hat eine Auswahl für die Form (Scheibe, Paraboloid, Gauß, Dorn, Kegel …). Welche Zahl welche Form ist, steht im Generator, den Painter in die Projektdatei einbettet. Das Tool nahm bisher immer eine breite runde Spitze. Ein Gauß-Pinsel verwischt aber nur schmal um die Mitte; mit der breiten Spitze wurden aus feinen Fell-Spitzen breite Lappen. Jetzt gilt die eingestellte Form.

@@ -738,7 +738,7 @@ class Nachbau:
         if not rw > 0:
             return None
         # ein Tupfer je halbem Radius reicht für die Form
-        mitte, nm, _ = self._tupfer_folge(st, pkt, rw * 0.5)
+        mitte, nm, _ = self._tupfer_folge(st, pkt, rw * 0.5, daneben=True)
         if not len(mitte):
             return None
         alle_m, alle_n = [mitte], [nm]
@@ -748,8 +748,9 @@ class Nachbau:
             alle_n.append(n2)
         return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling)
 
-    def _tupfer_folge(self, st, pkt, schritt):
-        """Die Tupfer eines 3D-Strichs in ihrer Reihenfolge, `schritt` weit auseinander: Orte, Normalen, UV."""
+    def _tupfer_folge(self, st, pkt, schritt, daneben=False):
+        """Die Tupfer eines 3D-Strichs in ihrer Reihenfolge, `schritt` weit auseinander: Orte, Normalen, UV.
+        Mit `daneben` auch dort, wo der Stift neben dem Modell war (siehe _neben_modell)."""
         P = _gl(st["projectionMatrix"])
         M = P @ _gl(st["viewMatrix"])
         ndc = pkt * 2 - 1
@@ -758,6 +759,9 @@ class Nachbau:
         flach = _schnur(ndc * [0.5 * seiten, 0.5], float(st.get("lazyDistance", 0) or 0))
         ndc = flach / [0.5 * seiten, 0.5]
         orte, normalen, uvs = self._unter_stift(M, ndc)
+        echt = [o is not None for o in orte]
+        if daneben:
+            self._neben_modell(M, ndc, orte, normalen, uvs)
         # zwischen weit auseinanderliegenden Treffern nachfassen, damit die Tupfer lückenlos liegen
         folge = []
         for i in range(len(ndc)):
@@ -766,7 +770,12 @@ class Nachbau:
                 n = int(np.ceil(np.linalg.norm(orte[i + 1] - orte[i]) / schritt))
                 if n > 1:
                     t = np.linspace(0, 1, min(n, 256) + 1)[1:-1, None]
-                    folge += list(zip(*self._unter_stift(M, ndc[i] * (1 - t) + ndc[i + 1] * t)))
+                    if echt[i] and echt[i + 1]:
+                        folge += list(zip(*self._unter_stift(M, ndc[i] * (1 - t) + ndc[i + 1] * t)))
+                    else:
+                        # neben dem Modell: gerade im Raum weiter
+                        for tt in t[:, 0]:
+                            folge.append((orte[i] * (1 - tt) + orte[i + 1] * tt, normalen[i], uvs[i]))
         folge = [f for f in folge if f[0] is not None]
         if not folge:
             return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 2))
@@ -781,6 +790,38 @@ class Nachbau:
         behalten = behalten[:50_000]
         return (np.array([folge[i][0] for i in behalten]), np.array([folge[i][1] for i in behalten]),
                 np.array([folge[i][2] for i in behalten]))
+
+    def _neben_modell(self, M, ndc, orte, normalen, uvs):
+        """Stiftpunkte neben dem Modell (orte[i] None) ergänzen. Painter malt mit einem großen Pinsel auch dann, wenn
+        die Mitte am Rand vorbei geht: der Tupfer hängt dann in der Luft, so tief wie der letzte Treffer, und färbt,
+        was in seiner Reichweite liegt. Painter malt live und kennt nur, was schon war: vor dem ersten Treffer
+        eines Strichs gibt es keine Tiefe, dort bleibt es leer."""
+        treffer = [i for i, o in enumerate(orte) if o is not None]
+        if not treffer or len(treffer) == len(orte):
+            return
+        Mi = np.linalg.inv(M)
+
+        def strahl(x, y):
+            a4, b4 = Mi @ [x, y, -1, 1], Mi @ [x, y, 1, 1]
+            o, e = a4[:3] / a4[3], b4[:3] / b4[3]
+            d = e - o
+            return o, d / max(np.linalg.norm(d), 1e-30)
+
+        # Tiefe als Strecke entlang des Strahls (gilt auch für orthografische Kameras)
+        tiefe = []
+        for i in treffer:
+            o, d = strahl(*ndc[i])
+            tiefe.append(float((orte[i] - o) @ d))
+        treffer_nr = {i: k for k, i in enumerate(treffer)}
+        letzte = None
+        for i, ort in enumerate(orte):
+            if ort is not None:
+                letzte = tiefe[treffer_nr[i]]
+            elif letzte is not None:
+                o, d = strahl(*ndc[i])
+                orte[i] = o + letzte * d
+                normalen[i] = -d  # zur Kamera: der Tupfer reicht so weit nach vorn wie nach hinten
+                uvs[i] = np.array([np.nan, np.nan])
 
     def _unter_stift(self, M, ndc):
         """Die Stellen des Modells unter Bildschirmpunkten (vorderste Vorderseite): Orte, Normalen und UV,
