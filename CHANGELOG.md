@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.23
+
+**8192-Warnung sagt jetzt, wann TextureCraft gar nicht lädt.** Mit einer Grafikkarte unter 24 GB kann TextureCraft große Sets mit vielen Ebenen in 8192 nicht laden: jede Ebene braucht dort je Kanal rund 256 MB Grafikspeicher, ein Set mit 16 Ebenen schnell über 20 GB. Das steht jetzt mit in der Warnung unter der Auswahl.
+*The 8192 warning now says that TextureCraft cannot load large sets at 8192 on graphics cards with less than 24 GB.*
+
 ## 1.0.22
 
 **Warnung bei 8192.** Wer 8192 wählt, sieht jetzt direkt unter der Auswahl, was das kostet: Die Umwandlung dauert ein Vielfaches, TextureCraft braucht viermal so viel Grafikspeicher wie bei 4096 und lädt entsprechend lange. Mehr Feinheit als in Painter bringt es nicht.

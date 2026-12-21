@@ -128,7 +128,9 @@ class Fenster(QMainWindow):
 
         self.warnung_8k = QLabel("⚠ " + tr("8192 frisst extrem viel Leistung: die Umwandlung dauert ein Vielfaches, "
                                           "TextureCraft braucht viermal so viel Grafikspeicher wie bei 4096 und lädt "
-                                          "entsprechend lange. Mehr Feinheit als in Painter bringt es nicht."))
+                                          "entsprechend lange. Mit schwächerer Grafikkarte (unter 24 GB) kann "
+                                          "TextureCraft große Sets mit vielen Ebenen in 8192 gar nicht laden. Mehr "
+                                          "Feinheit als in Painter bringt es nicht."))
         self.warnung_8k.setWordWrap(True)
         self.warnung_8k.setStyleSheet("color: #d08000;")
         lay.addWidget(self.warnung_8k)
