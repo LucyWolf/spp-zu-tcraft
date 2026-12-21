@@ -419,11 +419,13 @@ class Umwandler:
 
     def _masken(self, nodes, mat_index, raster, sb, painter_R=0):
         """Jeder Ebene mit Maske ihre Form aus Painters Malschritten geben (``maskenbild``). Gerechnet wird so fein,
-        wie Painter das Set hat (mindestens in der gewählten Auflösung), und dann auf die gewählte gebracht."""
+        wie Painter das Set hat, und dann auf die gewählte Auflösung gebracht (verkleinert oder weich vergrößert)."""
         mit = [n for n in zl.alle(nodes) if n["hatMaske"] or _bildquellen(n)]
         if not mit:
             return
-        Rm = min(max(raster.R, int(painter_R or 0)), MAX_AUFLOESUNG)
+        # in Painters Auflösung: feiner steckt in der Datei nicht, gröber gäbe Treppen. Bei größerer Wahl wird weich
+        # vergrößert (8192 aus einem 4096-Projekt: viermal schneller, kaum ein Unterschied)
+        Rm = min(int(painter_R) if painter_R else raster.R, MAX_AUFLOESUNG)
         H = raster.nv * Rm
         groesse = (raster.nu * raster.R, raster.nv * raster.R)
         streifen = min(self._streifen(mat_index, raster, Rm), max(H // 64, 1))

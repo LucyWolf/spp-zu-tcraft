@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.21
+
+**8192 aus einem 4096-Projekt etwa viermal schneller.** Die Masken wurden in der gewählten Auflösung gerechnet, wenn sie größer war als in Painter. Bei 8192 sind das viermal so viele Pixel wie bei 4096, eine Umwandlung dauerte dadurch über zwei Stunden. Feiner als in Painter steckt in der Datei aber nichts. Jetzt rechnet das Tool die Masken immer in Painters Auflösung und vergrößert sie danach weich auf die gewählte. Die Kanten werden dabei einen Hauch weicher als bei voll gerechneten 8192.
+*Masks are always computed at Painter's resolution and scaled up smoothly when a larger output is chosen: 8192 from a 4096 project takes about a quarter of the time.*
+
 ## 1.0.20
 
 **Zahl der Prozessorkerne einstellbar.** Seit 1.0.17 rechnen die Masken auf allen Kernen bis auf zwei. Wer nebenher arbeiten will oder einen schwächeren Rechner hat, stellt unter ⚙ „Prozessorkerne zum Rechnen“ weniger ein (Kommandozeile: `--kerne`). „Automatisch“ bleibt der Standard. Weniger Kerne rechnen langsamer, das Ergebnis ist dasselbe.

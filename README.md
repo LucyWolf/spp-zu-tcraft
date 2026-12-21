@@ -48,7 +48,7 @@ There is no rest layer: what you get are your layers with their shapes.
 | Substance procedurals / smart materials as layer content | the layer and its mask are there, the channel stays empty (named in the report) |
 | height, normal | as a finished image in a relief layer at the bottom |
 
-Resolution: “as in Painter” (default: each set and UV tile gets the size it has there, up to 8192), or 1024, 2048, 4096 or 8192 for all texture sets. Masks are always computed at Painter's own resolution and scaled down if you pick a smaller size, which keeps edges smooth. TextureCraft keeps every layer of a set in GPU memory: a set with many layers at 4096 can need more than 12 GB and then fails with “Not enough GPU memory”.
+Resolution: “as in Painter” (default: each set and UV tile gets the size it has there, up to 8192), or 1024, 2048, 4096 or 8192 for all texture sets. Masks are always computed at Painter's own resolution: scaled down smoothly if you pick a smaller size, scaled up smoothly if you pick a larger one (8192 from a 4096 project takes about a quarter of the time a full 8192 computation would). TextureCraft keeps every layer of a set in GPU memory: a set with many layers at 4096 can need more than 12 GB and then fails with “Not enough GPU memory”.
 
 Memory: under ⚙ you set how much RAM computing the masks may use (default 10 GB). If a set needs more, it is computed in parts: same result, takes longer.
 
@@ -118,7 +118,7 @@ Es gibt keine Rest-Ebene: Du bekommst deine Ebenen mit ihren Formen.
 | Substance-Prozeduren / Smart Materials als Ebeneninhalt | Ebene und Maske sind da, der Kanal bleibt leer (steht im Bericht) |
 | Höhe, Normal | als fertiges Bild in einer Relief-Ebene ganz unten |
 
-Auflösung: „wie in Painter“ (Standard: jedes Set und jede UV-Kachel bekommt die Größe, die es dort hat, bis 8192) oder 1024, 2048, 4096 oder 8192 für alle Texture Sets. Masken werden immer in Painters eigener Auflösung gerechnet und bei kleinerer Wahl verkleinert, das hält die Kanten weich. TextureCraft hält alle Ebenen eines Sets im Grafikspeicher: Ein Set mit vielen Ebenen in 4096 kann mehr als 12 GB brauchen und scheitert dann mit „Not enough GPU memory“.
+Auflösung: „wie in Painter“ (Standard: jedes Set und jede UV-Kachel bekommt die Größe, die es dort hat, bis 8192) oder 1024, 2048, 4096 oder 8192 für alle Texture Sets. Masken werden immer in Painters eigener Auflösung gerechnet: bei kleinerer Wahl weich verkleinert, bei größerer weich vergrößert (8192 aus einem 4096-Projekt braucht so etwa ein Viertel der Zeit). TextureCraft hält alle Ebenen eines Sets im Grafikspeicher: Ein Set mit vielen Ebenen in 4096 kann mehr als 12 GB brauchen und scheitert dann mit „Not enough GPU memory“.
 
 Arbeitsspeicher: Unter ⚙ stellst du ein, wie viel RAM das Rechnen der Masken brauchen darf (Standard 10 GB). Braucht ein Set mehr, wird es in Teilen gerechnet: gleiches Ergebnis, dauert länger.
 
