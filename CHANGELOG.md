@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.22
+
+**Warnung bei 8192.** Wer 8192 wählt, sieht jetzt direkt unter der Auswahl, was das kostet: Die Umwandlung dauert ein Vielfaches, TextureCraft braucht viermal so viel Grafikspeicher wie bei 4096 und lädt entsprechend lange. Mehr Feinheit als in Painter bringt es nicht.
+*Choosing 8192 now shows a warning about conversion time, GPU memory and loading time.*
+
 ## 1.0.21
 
 **8192 aus einem 4096-Projekt etwa viermal schneller.** Die Masken wurden in der gewählten Auflösung gerechnet, wenn sie größer war als in Painter. Bei 8192 sind das viermal so viele Pixel wie bei 4096, eine Umwandlung dauerte dadurch über zwei Stunden. Feiner als in Painter steckt in der Datei aber nichts. Jetzt rechnet das Tool die Masken immer in Painters Auflösung und vergrößert sie danach weich auf die gewählte. Die Kanten werden dabei einen Hauch weicher als bei voll gerechneten 8192.

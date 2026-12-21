@@ -16,6 +16,8 @@ _EN = {
     "Arbeitsspeicher zum Rechnen:": "Memory for computing:",
     "So viel Arbeitsspeicher darf das Rechnen der Masken höchstens brauchen. Reicht er nicht, wird in Teilen gerechnet: gleiches Ergebnis, dauert länger.":
         "The most memory computing the masks may use. If it is not enough, the work is done in parts: same result, takes longer.",
+    "8192 frisst extrem viel Leistung: die Umwandlung dauert ein Vielfaches, TextureCraft braucht viermal so viel Grafikspeicher wie bei 4096 und lädt entsprechend lange. Mehr Feinheit als in Painter bringt es nicht.":
+        "8192 is extremely demanding: converting takes many times longer, TextureCraft needs four times the GPU memory of 4096 and loads accordingly slowly. It adds no detail beyond Painter's resolution.",
     "Prozessorkerne zum Rechnen:": "CPU cores for computing:",
     "automatisch": "automatic",
     "So viele Kerne rechnen die Masken gleichzeitig. Automatisch: alle bis auf zwei, damit der Rechner bedienbar bleibt. Weniger Kerne: langsamer, gleiches Ergebnis.":

@@ -126,6 +126,15 @@ class Fenster(QMainWindow):
         zeile.addWidget(self.zahnrad)
         lay.addLayout(zeile)
 
+        self.warnung_8k = QLabel("⚠ " + tr("8192 frisst extrem viel Leistung: die Umwandlung dauert ein Vielfaches, "
+                                          "TextureCraft braucht viermal so viel Grafikspeicher wie bei 4096 und lädt "
+                                          "entsprechend lange. Mehr Feinheit als in Painter bringt es nicht."))
+        self.warnung_8k.setWordWrap(True)
+        self.warnung_8k.setStyleSheet("color: #d08000;")
+        lay.addWidget(self.warnung_8k)
+        self.aufl.currentIndexChanged.connect(lambda _: self.warnung_8k.setVisible(self.aufl.currentData() == 8192))
+        self.warnung_8k.setVisible(self.aufl.currentData() == 8192)
+
         zeile = QHBoxLayout()
         zeile.addWidget(QLabel(tr("TextureCraft:")))
         self.tc_text = QLabel(tr("wird gesucht …"))
