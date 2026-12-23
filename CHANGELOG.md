@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.24
+
+**Rechteck-Füllung ließ dreieckige Löcher.** Painters Polygon-Füllung mit Rechteck wählt alle Dreiecke im Rechteck, auch die verdeckten und die von der Kamera abgewandten. Das Tool nahm nur die sichtbaren. Hinter Fell und in Falten blieben dadurch einzelne Dreiecke ungefüllt, sie stachen als helle Splitter heraus. Im Testprojekt sank die Abweichung zu Painter bei einem Schwanz-Set um 84 %.
+*Rectangle polygon fills now select every triangle inside the rectangle, including hidden and back-facing ones, as Painter does; this removes triangular holes.*
+
+**Pinsel malte durch andere Teile hindurch.** Ging ein Strich in Painter über ein anderes Texture Set, etwa über das Auge, landete der Tupfer dort. Das Tool kannte nur die Flächen des eigenen Sets und malte auf das, was dahinter lag: ein Strich mitten auf dem Bein, den es in Painter nicht gibt. Jetzt zählt ein anderes Set, wenn es beim Malen sichtbar war. Die Datei sagt das nicht, die Striche verraten es: Ein Set, das über alle Striche selten und weit vor dem Stift liegt, war zu sehen. Teile, die einander umhüllen, etwa austauschbare Schwänze, waren dagegen ausgeblendet.
+*Strokes that crossed another texture set in Painter (e.g. an eye in front of the body) no longer paint through it. Which sets were visible is inferred from the strokes themselves.*
+
 ## 1.0.23
 
 **8192-Warnung sagt jetzt, wann TextureCraft gar nicht lädt.** Mit einer Grafikkarte unter 24 GB kann TextureCraft große Sets mit vielen Ebenen in 8192 nicht laden: jede Ebene braucht dort je Kanal rund 256 MB Grafikspeicher, ein Set mit 16 Ebenen schnell über 20 GB. Das steht jetzt mit in der Warnung unter der Auswahl.

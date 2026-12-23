@@ -439,6 +439,10 @@ class Umwandler:
             zeilen = None if streifen == 1 else (max(0, y0 - rand), min(H, y1 + rand))
             atlas = Atlas(self.spp.meshes, mat_index, Raster(raster.kacheln, Rm), zeilen)
             nb = Nachbau(atlas)
+            if k == 0:
+                self.melden(tr("Masken: %s – %s") % (sb.name, tr("sichtbare Teile")))
+                erlaubt = nb.fremde_pruefen([n["roh"] for n in mit if n["hatMaske"]])
+            nb.fremd_erlaubt = erlaubt
             gelegt = {}
             for n in mit:
                 teil = "" if streifen == 1 else " (%d/%d)" % (k + 1, streifen)

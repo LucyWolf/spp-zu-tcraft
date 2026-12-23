@@ -18,6 +18,7 @@ _EN = {
         "The most memory computing the masks may use. If it is not enough, the work is done in parts: same result, takes longer.",
     "8192 frisst extrem viel Leistung: die Umwandlung dauert ein Vielfaches, TextureCraft braucht viermal so viel Grafikspeicher wie bei 4096 und lädt entsprechend lange. Mit schwächerer Grafikkarte (unter 24 GB) kann TextureCraft große Sets mit vielen Ebenen in 8192 gar nicht laden. Mehr Feinheit als in Painter bringt es nicht.":
         "8192 is extremely demanding: converting takes many times longer, TextureCraft needs four times the GPU memory of 4096 and loads accordingly slowly. With a weaker graphics card (under 24 GB), TextureCraft cannot load large sets with many layers at 8192 at all. It adds no detail beyond Painter's resolution.",
+    "sichtbare Teile": "visible parts",
     "Prozessorkerne zum Rechnen:": "CPU cores for computing:",
     "automatisch": "automatic",
     "So viele Kerne rechnen die Masken gleichzeitig. Automatisch: alle bis auf zwei, damit der Rechner bedienbar bleibt. Weniger Kerne: langsamer, gleiches Ergebnis.":

@@ -49,6 +49,31 @@ def _treffer(o, d, A, B, C):
     return np.where(hit, t, np.inf)
 
 
+class _Flaechen:
+    """Dreiecke (ohne UV) mit ausgerichteten Normalen: für die Treffersuche unter dem Stift."""
+
+    def __init__(self, A, B, C, n, ecken_n, set_nr=None):
+        self.A, self.B, self.C, self.n, self.ecken_n, self.set_nr = A, B, C, n, ecken_n, set_nr
+
+
+def _flaechen(As, Bs, Cs, Ns, sets):
+    A, B, C = np.concatenate(As), np.concatenate(Bs), np.concatenate(Cs)
+    n = np.cross(B - A, C - A)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+    en, k = [], 0
+    for x, a_ in zip(Ns, As):
+        if x is not None:
+            seite = np.einsum("ij,ij->i", n[k:k + len(a_)], x.sum(1))
+            n[k:k + len(a_)] *= np.where(seite < 0, -1.0, 1.0)[:, None]
+            en.append(x)
+        else:
+            en.append(np.repeat(n[k:k + len(a_), None], 3, 1))
+        k += len(a_)
+    en = np.concatenate(en)
+    en /= np.maximum(np.linalg.norm(en, axis=2, keepdims=True), 1e-12)
+    return _Flaechen(A, B, C, n, en, np.concatenate(sets))
+
+
 def _baryzentrisch(q, A, B, C):
     """Gewichte des Punkts q in einem Dreieck."""
     v0, v1, v2 = B - A, C - A, q - A
@@ -184,8 +209,16 @@ class Atlas:
         self.R, self.nv = R, raster.nv
         self.H, self.W = raster.nv * R, raster.nu * R
         A, B, C, UA, UB, UC, wer, nrm = [], [], [], [], [], [], [], []
+        fA, fB, fC, fN, fset = [], [], [], [], []
         for mi, m in enumerate(meshes):
             if m.material != mat_index:
+                # andere Texture Sets: können beim Malen vor dem Stift liegen
+                P = m.P.astype(np.float64)
+                fA.append(P[m.F[:, 0]])
+                fB.append(P[m.F[:, 1]])
+                fC.append(P[m.F[:, 2]])
+                fN.append(m.N[m.F].astype(np.float64) if m.N is not None and len(m.N) == len(m.P) else None)
+                fset.append(np.full(len(m.F), m.material))
                 continue
             P = m.P.astype(np.float64)
             A.append(P[m.F[:, 0]])
@@ -220,6 +253,7 @@ class Atlas:
         self.ecken_n = np.concatenate([x if x is not None else np.repeat(n_[:, None], 3, 1)
                                        for x, n_ in zip(nrm, np.split(n, np.cumsum([len(m_) for m_ in A])[:-1]))])
         self.ecken_n /= np.maximum(np.linalg.norm(self.ecken_n, axis=2, keepdims=True), 1e-12)
+        self.fremd = _flaechen(fA, fB, fC, fN, fset) if fA else None
         alle = np.concatenate([self.A, self.B, self.C])
         self.diag = float(np.linalg.norm(alle.max(0) - alle.min(0))) or 1.0
         # Flächennummer je Pixel. Liegen Flächen im UV-Raum übereinander (z. B. gespiegelte Hälften), malt
@@ -403,6 +437,12 @@ class Atlas:
         return k if np.isfinite(t[k]) else None
 
 
+# Ob ein anderes Texture Set beim Malen sichtbar war, steht nicht in der Datei; die Striche verraten es. Sichtbar
+# gilt es, wenn es über alle Striche des Sets selten vor dem Stift lag (das Auge vor dem Körper: unter 0,5 %;
+# ein Schwanz, der in einem anderen steckt: 10-30 %) und im einzelnen Strich nur ein kurzes Stück verdeckt.
+SICHTBAR_GESAMT = 0.01
+SICHTBAR_ANTEIL = 0.1
+
 KERNE = 0  # eingestellte Zahl der Rechenkerne; 0: automatisch
 
 
@@ -457,6 +497,49 @@ class Nachbau:
     def __init__(self, atlas: Atlas, groesse_faktor=0.5):
         self.a = atlas
         self.faktor = groesse_faktor
+        self.fremd_erlaubt = None  # Sets, die beim Malen sichtbar waren (None: nicht geprüft, jedes)
+
+    def fremde_pruefen(self, items):
+        """Welche anderen Texture Sets beim Malen dieses Sets sichtbar waren (siehe SICHTBAR_GESAMT), aus allen
+        3D-Strichen der Masken `items`. Setzt und liefert fremd_erlaubt."""
+        fl = self.a.fremd
+        if fl is None:
+            self.fremd_erlaubt = set()
+            return self.fremd_erlaubt
+        gesamt, je = 0, {}
+
+        def striche(liste):
+            for s in liste or []:
+                if not s:
+                    continue
+                if s.get("__class") == "DataActionGroup":
+                    yield from striche((s.get("subStack") or {}).get("items"))
+                else:
+                    for st in s.get("strokes") or []:
+                        if st and st.get("points") and st.get("viewType", 1) != 0:
+                            yield st
+        for item in items:
+            for st in striche((item.get("maskActions") or {}).get("items")):
+                M = _gl(st["projectionMatrix"]) @ _gl(st["viewMatrix"])
+                ndc = (np.array([p["position"][:2] for p in st["points"] if p], np.float64) * 2 - 1)[::8]
+                orte, _, _ = self._unter_stift(M, ndc)
+                eigen = [i for i, o in enumerate(orte) if o is not None]
+                if not eigen:
+                    continue
+                gesamt += len(eigen)
+                Mi = np.linalg.inv(M)
+                for i, tr_ in zip(eigen, self._strahlen(M, ndc[eigen], fl, "fremd")):
+                    if tr_ is None:
+                        continue
+                    f, q, _w = tr_
+                    a4 = Mi @ [ndc[i][0], ndc[i][1], -1, 1]
+                    o = a4[:3] / a4[3]
+                    if np.linalg.norm(q - o) < np.linalg.norm(orte[i] - o) - 1e-6 * self.a.diag:
+                        sn = int(fl.set_nr[f])
+                        je[sn] = je.get(sn, 0) + 1
+        alle = set(int(x) for x in np.unique(fl.set_nr))
+        self.fremd_erlaubt = {sn for sn in alle if je.get(sn, 0) <= SICHTBAR_GESAMT * max(gesamt, 1)}
+        return self.fremd_erlaubt
 
     def maske(self, item):
         """Maske (H, W) float32 0..1 und Hinweise, oder (None, Hinweise) ohne Maskenschritte."""
@@ -630,13 +713,14 @@ class Nachbau:
                 uv = np.c_[np.floor(uv[:, 0]) + 1 - (uv[:, 0] - np.floor(uv[:, 0])), uv[:, 1]]
             drin = np.all((uv >= lo) & (uv <= hi), 1)
             return set(np.nonzero(drin)[0].tolist())
-        # Bildschirm-Rechteck: die Flächen, die darin zu sehen sind
+        # Bildschirm-Rechteck: alle Flächen darin, auch verdeckte und abgewandte (Painter wählt sie durch das Modell
+        # hindurch; nur die sichtbaren zu nehmen ließ an Fell und Falten dreieckige Löcher)
         M = np.linalg.inv(_gl(h["projViewInvMatrix"]))
         z = self._sicht(M, lo * 2 - 1, hi * 2 - 1, 0.0, spiegel)
         if z is None:
             return set()
         ndc = z["ndc"]
-        drin = z["sichtbar"] & np.all((ndc >= lo * 2 - 1) & (ndc <= hi * 2 - 1), 1)
+        drin = z["vor_kamera"] & np.all((ndc >= lo * 2 - 1) & (ndc <= hi * 2 - 1), 1)
         return set(np.unique(a.f[z["pix"][drin]]).tolist())
 
     # ------------------------------------------------ Pinsel und Radierer
@@ -840,7 +924,7 @@ class Nachbau:
         sv = np.nonzero(sichtbar)[0]
         reihe = np.argsort(ix[sv, 1].astype(np.int16), kind="stable")  # nach Bildzeile (schnelle Radix-Sortierung)
         sv = sv[reihe]
-        return {"pix": pix, "ndc": ndc, "sichtbar": sichtbar, "puffer": puffer, "lo": lo, "ps": ps, "gw": gw,
+        return {"pix": pix, "ndc": ndc, "sichtbar": sichtbar, "vor_kamera": gut, "puffer": puffer, "lo": lo, "ps": ps, "gw": gw,
                 "senk": senk, "sv": sv, "svzeile": ix[sv, 1]}
 
     def _strich_3d(self, st, pkt, groesse, raum, kopien, culling):
@@ -850,17 +934,19 @@ class Nachbau:
         if not rw > 0:
             return None
         # ein Tupfer je halbem Radius reicht für die Form
-        mitte, nm, _ = self._tupfer_folge(st, pkt, rw * 0.5, daneben=True)
+        mitte, nm, _ = self._tupfer_folge(st, pkt, rw * 0.5, daneben=True, radius=rw)
         if not len(mitte):
             return None
         alle_m, alle_n = [mitte], [nm]
+        # Symmetrie spiegelt alle Tupfer, auch die neben dem Modell: nur die Treffer zu spiegeln wurde an
+        # Sockenkanten in beiden Testprojekten unterm Strich schlechter
         for K in kopien:
             m2, n2 = _kopiert(mitte, nm, K)
             alle_m.append(m2)
             alle_n.append(n2)
         return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling, weich=True)
 
-    def _tupfer_folge(self, st, pkt, schritt, daneben=False):
+    def _tupfer_folge(self, st, pkt, schritt, daneben=False, radius=0.0):
         """Die Tupfer eines 3D-Strichs in ihrer Reihenfolge, `schritt` weit auseinander: Orte, Normalen, UV.
         Mit `daneben` auch dort, wo der Stift neben dem Modell war (siehe _neben_modell)."""
         P = _gl(st["projectionMatrix"])
@@ -872,6 +958,7 @@ class Nachbau:
         ndc = flach / [0.5 * seiten, 0.5]
         orte, normalen, uvs = self._unter_stift(M, ndc)
         echt = [o is not None for o in orte]
+        self._fremd_davor(M, ndc, orte, normalen, uvs, echt, radius)
         if daneben:
             self._neben_modell(M, ndc, orte, normalen, uvs)
         # zwischen weit auseinanderliegenden Treffern nachfassen, damit die Tupfer lückenlos liegen
@@ -885,9 +972,9 @@ class Nachbau:
                     if echt[i] and echt[i + 1]:
                         folge += list(zip(*self._unter_stift(M, ndc[i] * (1 - t) + ndc[i + 1] * t)))
                     else:
-                        # neben dem Modell: gerade im Raum weiter
+                        # neben dem Modell: gerade im Raum weiter (UV leer: liegt nicht auf diesem Set)
                         for tt in t[:, 0]:
-                            folge.append((orte[i] * (1 - tt) + orte[i + 1] * tt, normalen[i], uvs[i]))
+                            folge.append((orte[i] * (1 - tt) + orte[i + 1] * tt, normalen[i], np.array([np.nan, np.nan])))
         folge = [f for f in folge if f[0] is not None]
         if not folge:
             return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 2))
@@ -940,11 +1027,27 @@ class Nachbau:
         """Die Stellen des Modells unter Bildschirmpunkten (vorderste Vorderseite): Orte, Normalen und UV,
         None daneben."""
         a = self.a
+        orte, normalen, uvs = [], [], []
+        for tr_ in self._strahlen(M, ndc, a, "eigen"):
+            if tr_ is None:
+                orte.append(None)
+                normalen.append(None)
+                uvs.append(None)
+                continue
+            f, q, w = tr_
+            nq = w @ a.ecken_n[f]
+            orte.append(q)
+            normalen.append(nq / max(np.linalg.norm(nq), 1e-12))
+            uvs.append(w @ np.stack([a.UA[f], a.UB[f], a.UC[f]]))
+        return orte, normalen, uvs
+
+    def _strahlen(self, M, ndc, fl, art):
+        """Je Bildschirmpunkt die vorderste Vorderseite unter den Flächen `fl`: (Fläche, Ort, Gewichte) oder None."""
         lager = self.__dict__.setdefault("_stift_lager", {})
-        pk = np.round(M, 7).tobytes()
+        pk = (np.round(M, 7).tobytes(), art)
         cache = lager.get(pk)
         if cache is None:
-            e4 = np.concatenate([np.stack([a.A, a.B, a.C], 1), np.ones((len(a.A), 3, 1))], -1) @ M.T
+            e4 = np.concatenate([np.stack([fl.A, fl.B, fl.C], 1), np.ones((len(fl.A), 3, 1))], -1) @ M.T
             w = e4[..., 3]
             k = np.nonzero((w > 1e-9).all(1))[0]
             endc = e4[k, :, :2] / w[k, :, None]
@@ -956,7 +1059,7 @@ class Nachbau:
                     lager.pop(next(iter(lager)))
                 lager[pk] = cache
         _, k, lo, hi, Mi = cache
-        orte, normalen, uvs = [], [], []
+        aus = []
         if len(ndc):
             # einmal je Strich: nur Dreiecke, die den Bereich des ganzen Strichs berühren (Reihenfolge bleibt)
             n0, n1 = np.min(ndc, 0), np.max(ndc, 0)
@@ -969,24 +1072,58 @@ class Nachbau:
                 a4, b4 = Mi @ [x, y, -1, 1], Mi @ [x, y, 1, 1]
                 o, e = a4[:3] / a4[3], b4[:3] / b4[3]
                 d = (e - o) / max(np.linalg.norm(e - o), 1e-30)
-                t = _treffer(o, d, a.A[kk], a.B[kk], a.C[kk])
-                t[(a.n[kk] @ d) >= 0] = np.inf
+                t = _treffer(o, d, fl.A[kk], fl.B[kk], fl.C[kk])
+                t[(fl.n[kk] @ d) >= 0] = np.inf
                 j = int(np.argmin(t))
                 if not np.isfinite(t[j]):
                     j = None
             if j is None:
-                orte.append(None)
-                normalen.append(None)
-                uvs.append(None)
+                aus.append(None)
             else:
                 f = kk[j]
                 q = o + t[j] * d
-                w = _baryzentrisch(q, a.A[f], a.B[f], a.C[f])
-                nq = w @ a.ecken_n[f]
-                orte.append(q)
-                normalen.append(nq / max(np.linalg.norm(nq), 1e-12))
-                uvs.append(w @ np.stack([a.UA[f], a.UB[f], a.UC[f]]))
-        return orte, normalen, uvs
+                aus.append((f, q, _baryzentrisch(q, fl.A[f], fl.B[f], fl.C[f])))
+        return aus
+
+    def _fremd_davor(self, M, ndc, orte, normalen, uvs, echt, radius=0.0):
+        """Andere Texture Sets, die beim Malen sichtbar vor dem Stift lagen: dort landet Painters Tupfer auf ihnen,
+        nicht auf diesem Set dahinter. Die Datei sagt nicht, welche Sets beim Malen ausgeblendet waren. Der Strich
+        verrät es: ein Set, das nur ein kurzes Stück des Strichs verdeckt, war zu sehen (der Stift ist darüber
+        gefahren); eines, das einen guten Teil verdeckt, war ausgeblendet (sonst hätte hier niemand gemalt).
+        Solche Punkte bekommen Ort und Normale der fremden Fläche und gelten nicht als Treffer auf diesem Set.
+        Nur was mehr als vier Pinselradien davor liegt, zählt: austauschbare Teile, die einander umhüllen (ein
+        Schwanz im anderen), liegen 1-3 Radien auseinander und waren beim Malen ausgeblendet; das Auge vor dem
+        Körper liegt Hunderte Radien davor."""
+        fl = self.a.fremd
+        if fl is None or not len(ndc):
+            return
+        eigen = [i for i, o in enumerate(orte) if o is not None]
+        if not eigen:
+            return
+        Mi = np.linalg.inv(M)
+        vorne = {}
+        for i, tr_ in zip(eigen, self._strahlen(M, ndc[eigen], fl, "fremd")):
+            if tr_ is None:
+                continue
+            f, q, w = tr_
+            a4 = Mi @ [ndc[i][0], ndc[i][1], -1, 1]
+            o = a4[:3] / a4[3]
+            if np.linalg.norm(q - o) < np.linalg.norm(orte[i] - o) - max(4 * radius, 1e-6 * self.a.diag):
+                vorne[i] = (int(fl.set_nr[f]), f, q, w)
+        if not vorne:
+            return
+        je_set = {}
+        for i, (sn, *_r) in vorne.items():
+            je_set[sn] = je_set.get(sn, 0) + 1
+        sichtbar = {sn for sn, z in je_set.items() if z <= SICHTBAR_ANTEIL * len(eigen)
+                    and (self.fremd_erlaubt is None or sn in self.fremd_erlaubt)}
+        for i, (sn, f, q, w) in vorne.items():
+            if sn in sichtbar:
+                nq = w @ fl.ecken_n[f]
+                orte[i] = q
+                normalen[i] = nq / max(np.linalg.norm(nq), 1e-12)
+                uvs[i] = np.array([np.nan, np.nan])
+                echt[i] = False
 
     def _gitter(self, zelle):
         """Abtastpunkte nach Würfeln der Kantenlänge `zelle` sortiert (für die Suche in der Nähe eines Tupfers)."""
@@ -1134,7 +1271,7 @@ class Nachbau:
                 for sp in ([False, True] if anzahl >= 1 else [False]):
                     self._verwischen_uv(bild, auf, pkt, sp, rw, abstand, spitze, deck, float(st.get("lazyDistance", 0) or 0))
                 continue
-            mitte, nm, _ = self._tupfer_folge(st, pkt, abstand)
+            mitte, nm, _ = self._tupfer_folge(st, pkt, abstand, radius=rw)
             if not len(mitte):
                 continue
             folgen = [(mitte, nm)]
