@@ -177,6 +177,43 @@ def _ziehen(bild, W, H, lin, al, versatz, plan=None):
     bild[lin] = bild[lin] * (1 - al) + quelle * al
 
 
+def _alle_pixel(pa, pb, pc, W, H, zeilen=None, stueck=4_000_000):
+    """Je Fläche die Pixel, deren Mitte im Dreieck liegt, in Stücken: (Pixel flach, Fläche)."""
+    lo = np.minimum(np.minimum(pa, pb), pc)
+    hi = np.maximum(np.maximum(pa, pb), pc)
+    x0 = np.clip(np.floor(lo[:, 0] - 0.5).astype(np.int64), 0, W - 1)
+    x1 = np.clip(np.ceil(hi[:, 0] - 0.5).astype(np.int64), 0, W - 1)
+    y_lo, y_hi = (0, H - 1) if zeilen is None else (max(zeilen[0], 0), min(zeilen[1], H) - 1)
+    y0 = np.clip(np.floor(lo[:, 1] - 0.5).astype(np.int64), y_lo, None)
+    y1 = np.clip(np.ceil(hi[:, 1] - 0.5).astype(np.int64), None, y_hi)
+    bw, bh = x1 - x0 + 1, np.maximum(y1 - y0 + 1, 0)
+    e1, e2 = pb - pa, pc - pa
+    den = e1[:, 0] * e2[:, 1] - e2[:, 0] * e1[:, 1]
+    anzahl = np.where(np.abs(den) > 1e-12, bw * bh, 0)
+    idx = np.nonzero(anzahl)[0]
+    if not len(idx):
+        return
+    kum = np.cumsum(anzahl[idx])
+    start = 0
+    for ende in list(np.searchsorted(kum, np.arange(stueck, int(kum[-1]) + stueck, stueck))) + [len(idx)]:
+        ende = max(int(ende), start + 1)
+        if start >= len(idx):
+            break
+        t = idx[start:ende]
+        start = ende
+        n_ = anzahl[t]
+        f = np.repeat(t, n_)
+        off = np.arange(int(n_.sum())) - np.repeat(np.cumsum(n_) - n_, n_)
+        x = x0[f] + off % bw[f]
+        y = y0[f] + off // bw[f]
+        qx, qy = x + 0.5 - pa[f, 0], y + 0.5 - pa[f, 1]
+        d_ = den[f]
+        l1 = (qx * e2[f, 1] - e2[f, 0] * qy) / d_
+        l2 = (e1[f, 0] * qy - qx * e1[f, 1]) / d_
+        drin = (l1 >= -1e-6) & (l2 >= -1e-6) & (l1 + l2 <= 1 + 1e-6)
+        yield (y * W + x)[drin], f[drin].astype(np.int64)
+
+
 class _Bund:
     """Zusammenhang (Union-Find) über Flächen."""
 
@@ -298,6 +335,40 @@ class Atlas:
             drin = np.ones(len(y), bool) if zeilen is None else (y >= zeilen[0]) & (y < zeilen[1])
             s_pix.append((y * self.W + x)[drin])
             s_f.append(klein[drin])
+        # Eine Fläche, die in ihrer Lage nur teilweise von einer anderen überdeckt wurde, verlor dort ihre Pixel
+        # (übereinanderliegende UVs, etwa mehrere Kopien eines Teils an verschiedenen Stellen): dort blieb ein
+        # dreieckiges Loch. Painter malt jede Fläche auf alle ihre Pixel, darum fehlende nachtragen.
+        # Nur Flächen an einer anderen Stelle im Raum (Würfel von 1/64 der Modellgröße) zählen: gefaltetes Fell
+        # liegt sonst zu Dutzenden übereinander, malt aber wie eine Fläche. Höchstens 8 Punkte je Pixel.
+        alle = np.concatenate([self.A, self.B, self.C])
+        lo3, gr3 = alle.min(0), max(float(np.linalg.norm(alle.max(0) - alle.min(0))), 1e-9) / 64
+        q = np.clip(((self.A + self.B + self.C) / 3 - lo3) // gr3, 0, 127).astype(np.int64)
+        ort = (q[:, 0] << 14) | (q[:, 1] << 7) | q[:, 2]
+        b_px = np.concatenate(s_pix).astype(np.int64)
+        da = np.unique((b_px << 21) | ort[np.concatenate(s_f)])
+        je_px = np.bincount(b_px, minlength=self.W * self.H).astype(np.int16)
+        del b_px
+        for px, fl in _alle_pixel(pa, pb, pc, self.W, self.H, zeilen):
+            k = (px << 21) | ort[fl]
+            i = np.minimum(np.searchsorted(da, k), len(da) - 1)
+            neu = np.nonzero(da[i] != k)[0]
+            if not len(neu):
+                continue
+            _, erst = np.unique(k[neu], return_index=True)
+            neu = neu[erst]
+            # Rang innerhalb des Pixels, damit kein Pixel über 8 kommt
+            ordn = np.argsort(px[neu], kind="stable")
+            neu = neu[ordn]
+            pn = px[neu]
+            anf = np.r_[True, pn[1:] != pn[:-1]]
+            rang = np.arange(len(pn)) - np.maximum.accumulate(np.where(anf, np.arange(len(pn)), 0))
+            ok = je_px[pn] + rang < 8
+            neu, pn = neu[ok], pn[ok]
+            if len(neu):
+                np.add.at(je_px, pn, 1)
+                s_pix.append(px[neu])
+                s_f.append(fl[neu])
+        del da, je_px
         self.sidx = np.concatenate(s_pix).astype(np.int64)    # Pixel je Abtastpunkt (flach)
         self.f = np.concatenate(s_f).astype(np.int32)          # Fläche je Abtastpunkt
         self.idx, self.spix = np.unique(self.sidx, return_inverse=True)  # Pixel mit Fläche, Abtastpunkt -> Pixel
@@ -746,6 +817,16 @@ class Nachbau:
         raum = b.get("brushSizeSpace", 1)
         groesse = float(b.get("brushSize", 0.01))
         culling = float(b.get("cullingAngle", 0.5)) if b.get("cullingEnabled", True) else None
+        # weiche Pinselspitze: Painter blendet zum Rand hin aus; ein harter Pinsel behält nur die Kantenglättung
+        # (ohne Spitzen-Generator in der Datei: hart wie bisher)
+        quellen_t = s.get("sourceTransparent") or []
+        spitze = _spitze(quellen_t) if any("shape" in str(((q or {}).get("procedural") or {}).get("urlToSbsRes") or "")
+                                           for q in quellen_t) else None
+        if spitze is not None and float(spitze(np.array([0.97]))[0]) > 0.99:
+            spitze = None
+        # Tupferabstand wie in Painter (Anteil des Durchmessers): bei weicher Spitze summiert sich die Deckung
+        # der dicht liegenden Tupfer, die Mitte eines Strichs wird voll
+        abstand_t = max(float(((b.get("stampsEmitter") or {}).get("spacing", 0.2)) or 0.2), 0.02) * 2
         def strich(st):
             # hängt nur vom Strich ab, nicht von der Maske: darf vorausgerechnet werden
             pkt = np.array([p["position"][:2] for p in st["points"] if p], np.float64)
@@ -761,7 +842,7 @@ class Nachbau:
                     for _ in range(min(anzahl, 64)):
                         P = K @ P
                         kopien.append(P.copy())
-                return [self._strich_3d(st, pkt, groesse, raum, kopien, culling)]
+                return [self._strich_3d(st, pkt, groesse, raum, kopien, culling, spitze, abstand_t)]
         if any(st and st.get("points") and st.get("viewType", 1) != 0 for st in s.get("strokes") or []):
             self._gitter_fuer(self._radius_welt(groesse, raum), weich=True)
         alle = [st for st in s.get("strokes") or [] if st and st.get("points")]
@@ -927,7 +1008,7 @@ class Nachbau:
         return {"pix": pix, "ndc": ndc, "sichtbar": sichtbar, "vor_kamera": gut, "puffer": puffer, "lo": lo, "ps": ps, "gw": gw,
                 "senk": senk, "sv": sv, "svzeile": ix[sv, 1]}
 
-    def _strich_3d(self, st, pkt, groesse, raum, kopien, culling):
+    def _strich_3d(self, st, pkt, groesse, raum, kopien, culling, spitze=None, abstand_t=0.4):
         """Strich in der 3D-Ansicht, wie Painter ihn legt: Tupfer auf der Stelle des Modells unter dem Stift, jeder
         färbt alles in seiner Reichweite entlang der Oberfläche. Was die Kamera sieht, spielt keine Rolle."""
         rw = self._radius_welt(groesse, raum)
@@ -944,7 +1025,9 @@ class Nachbau:
             m2, n2 = _kopiert(mitte, nm, K)
             alle_m.append(m2)
             alle_n.append(n2)
-        return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling, weich=True)
+        # jeder Tupfer steht für so viele von Painters dichter liegenden (gleicher Speicher, fast gleiche Deckung)
+        return self._tupfer(np.concatenate(alle_m), np.concatenate(alle_n), rw, culling, weich=True, spitze=spitze,
+                            je_kopie=len(mitte), dichte=0.5 / max(abstand_t, 0.02) if len(mitte) > 1 else 1.0)
 
     def _tupfer_folge(self, st, pkt, schritt, daneben=False, radius=0.0):
         """Die Tupfer eines 3D-Strichs in ihrer Reihenfolge, `schritt` weit auseinander: Orte, Normalen, UV.
@@ -1162,22 +1245,35 @@ class Nachbau:
         rand = self._weicher_rand() if weich else 0.0
         self._gitter(float(2.0 ** np.ceil(np.log2((r + rand) * 1.42))))
 
-    def _tupfer(self, mitte, nm, r, culling, weich=False):
+    def _tupfer(self, mitte, nm, r, culling, weich=False, spitze=None, je_kopie=None, dichte=1.0):
         """Abtastpunkte, die runde Tupfer (Mitten, Normalen, Radius r) erreichen (siehe _reichweite). Mit `weich`
         (Punkte, Deckung): am Rand über ein Pixel geglättet, wie Painter seine Tupfer zeichnet, statt treppig."""
         if not weich:
             treffer = [pt for _, pt, _ in self._reichweite(mitte, nm, r, culling)]
             return np.unique(np.concatenate(treffer)) if treffer else None
-        pts, dks = [], []
-        for _, pt, weit in self._reichweite(mitte, nm, r, culling, weich=True):
+        pts, dks, kop = [], [], []
+        for welcher, pt, weit in self._reichweite(mitte, nm, r, culling, weich=True):
             px = self.a.pixelgroesse[self.a.f[pt]]
             pts.append(pt)
-            dks.append(np.clip((1 - weit) * r / np.maximum(px, 1e-12) + 0.5, 0, 1))
+            kop.append(welcher // max(je_kopie or len(mitte), 1))
+            dk = np.clip((1 - weit) * r / np.maximum(px, 1e-12) + 0.5, 0, 1)
+            if spitze is not None:
+                dk = dk * spitze(np.minimum(weit, 1.0))
+            dks.append(dk)
         if not pts:
             return None
         pt, dk = np.concatenate(pts), np.concatenate(dks)
         if not len(pt):
             return None
+        if spitze is not None:
+            # weiche Spitze: Deckung der Tupfer eines Strichs aufaddiert (1 - Produkt der Reste), wie Painter mit
+            # Fluss; Symmetrie-Kopien zählen einzeln (auf der Spiegelachse sonst doppelt)
+            k = np.concatenate(kop).astype(np.int64)
+            rest = np.log(np.maximum(1 - dk, 1e-6)) * max(dichte, 1.0)
+            schl, wo = np.unique(pt.astype(np.int64) * 65 + np.minimum(k, 64), return_inverse=True)
+            summe = np.zeros(len(schl))
+            np.add.at(summe, wo, rest)
+            pt, dk = schl // 65, 1 - np.exp(summe)
         # je Abtastpunkt die größte Deckung
         ordnung = np.lexsort((-dk, pt))
         pt, dk = pt[ordnung], dk[ordnung]

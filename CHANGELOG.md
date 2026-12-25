@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.25
+
+**Dreieckige Löcher bei übereinanderliegenden UVs.** Liegen mehrere Teile an derselben Stelle der Textur, etwa zwei Kopien eines Teils an verschiedenen Stellen des Modells, malt Painter auf jede Kopie. Das Tool ordnete jedem Pixel aber nur wenige Flächen zu: Wurde eine Fläche von einer anderen teilweise überdeckt, verlor sie dort ihre Pixel. Die Maske bekam dadurch ein Schachbrett aus schwarzen und weißen Dreiecken. Jetzt bekommt jede Fläche ihre fehlenden Pixel zurück, sofern sie im Raum woanders liegt als die schon vorhandenen. Gefaltete Flächen, die fast an derselben Stelle liegen, zählen nur einmal, sonst würde der Speicher knapp. Im Testprojekt sank die Abweichung der Maske beim betroffenen Set von 65 % auf 9 %.
+*Faces sharing UV space with other faces (e.g. copies of a part) no longer lose their pixels; this removes checkerboard triangle holes.*
+
+**Weiche Pinsel malten mit harter Kante.** Malen und Radieren ignorierten die Pinselspitze, jeder Tupfer deckte bis zum Rand voll. Painter blendet bei einer weichen Spitze zum Rand hin aus, und die dicht liegenden Tupfer eines Strichs addieren sich: Ein weicher Strich ist in der Mitte voll und nur am Rand weich. Jetzt rechnet das Tool beides so. Symmetrie-Kopien zählen dabei getrennt, damit ein Tupfer auf der Spiegelachse nicht doppelt deckt. Harte Pinsel bleiben wie bisher. Im Testprojekt sank die Abweichung beim Körper um 23 %, insgesamt um gut 1,5 %.
+*Soft brush tips are now honoured for painting and erasing, with dab coverage building up along a stroke as in Painter.*
+
 ## 1.0.24
 
 **Rechteck-Füllung ließ dreieckige Löcher.** Painters Polygon-Füllung mit Rechteck wählt alle Dreiecke im Rechteck, auch die verdeckten und die von der Kamera abgewandten. Das Tool nahm nur die sichtbaren. Hinter Fell und in Falten blieben dadurch einzelne Dreiecke ungefüllt, sie stachen als helle Splitter heraus. Im Testprojekt sank die Abweichung zu Painter bei einem Schwanz-Set um 84 %.
