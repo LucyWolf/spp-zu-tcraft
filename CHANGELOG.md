@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.26
+
+**Malebenen kamen leer an.** Projekte, in denen direkt auf Malebenen gemalt wurde statt mit Füllebenen und Masken, verloren alles Gemalte: Das Tool übernahm nur Masken, nicht den Inhalt einer Malebene. Sets mit Tausenden Strichen wichen dadurch um ein Drittel von Painter ab. Jetzt spielt das Tool die Malschritte einer Malebene nach (Pinsel, Radierer, Verwischen, Füllen) und legt Deckung und Farben in eine Ebene. Malt eine Ebene mit einer Farbe, bleibt es eine einfarbige Füllung; mit mehreren Farben wird daraus ein Bild.
+*Content painted directly on paint layers is now transferred (brush, eraser, smudge, fill); before, only masks were.*
+
+**Sets brachen mit „Bildformat nicht unterstützt“ ab.** Ältere Painter-Dateien speichern Bilder auch als Graustufen (8, 16 und 32 Bit), als 16- und 32-Bit-Farbbilder und als JPEG 2000. Das Tool kannte nur zwei Formate, ein ganzes Set fiel dann weg. Jetzt liest es alle diese Formate.
+*Grayscale, 16/32-bit and JPEG 2000 images in .spp files are now read; sets using them no longer fail.*
+
+**Speicher lief bei großen Projekten voll.** TextureCraft hält jedes hochgeladene Bild als Fließkomma-Bild im Speicher, eine 4096er-Maske braucht dort rund 250 MB, auch wenn nur ein Fleck darin gemalt ist. Bei Hunderten Masken stürzte die Umwandlung ab. Jetzt werden Masken und gelegte Bilder auf den Bereich zugeschnitten, in dem etwas ist, und genau an ihre Stelle gelegt. Gleiche Masken teilen sich ein Bild, ganz weiße brauchen keins. Painters Vergleichsbilder werden nach jedem Set freigegeben statt bis zum Schluss aufgehoben. Ein Testprojekt mit 15 Sets in 4096, das vorher abstürzte, läuft damit durch, das Ergebnis ist unverändert. Sets, deren Masken fast die ganze Textur bedecken, brauchen in TextureCraft weiter viel Speicher.
+*Masks and placed images are cropped to their content before upload, identical masks are shared and comparison images are freed per set; this keeps large 4096 projects from running out of memory.*
+
+**Gerade Pinselstriche rechneten lange.** Ein Strich suchte seine Pixel in der ganzen Textur statt nur in seinem Umfeld. Eine Malebene mit 2.500 Strichen brauchte dadurch drei Minuten, jetzt sind es neun Sekunden.
+*Brush strokes only look at pixels near them; paint layers with many strokes compute about 20× faster.*
+
+**Verweis auf eine Ebene wurde nicht gefunden.** Manche Dateien verweisen auf eine andere Ebene mit einer zusätzlichen Nummer. Das Tool fand die Ebene dann nicht und meldete fehlende Quellen.
+*Layer references stored with an extra index are now resolved.*
+
 ## 1.0.25
 
 **Dreieckige Löcher bei übereinanderliegenden UVs.** Liegen mehrere Teile an derselben Stelle der Textur, etwa zwei Kopien eines Teils an verschiedenen Stellen des Modells, malt Painter auf jede Kopie. Das Tool ordnete jedem Pixel aber nur wenige Flächen zu: Wurde eine Fläche von einer anderen teilweise überdeckt, verlor sie dort ihre Pixel. Die Maske bekam dadurch ein Schachbrett aus schwarzen und weißen Dreiecken. Jetzt bekommt jede Fläche ihre fehlenden Pixel zurück, sofern sie im Raum woanders liegt als die schon vorhandenen. Gefaltete Flächen, die fast an derselben Stelle liegen, zählen nur einmal, sonst würde der Speicher knapp. Im Testprojekt sank die Abweichung der Maske beim betroffenen Set von 65 % auf 9 %.

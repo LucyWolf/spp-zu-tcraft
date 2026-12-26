@@ -177,6 +177,27 @@ def _ziehen(bild, W, H, lin, al, versatz, plan=None):
     bild[lin] = bild[lin] * (1 - al) + quelle * al
 
 
+class _Pixel:
+    """Auswahl, die schon aus Pixeln (Index in Atlas.idx) besteht statt aus Abtastpunkten."""
+
+    def __init__(self, px):
+        self.px = px
+
+    def __len__(self):
+        return len(self.px)
+
+
+def _pixel_von_punkten(a, sel):
+    """Pixel (Index in a.idx) der Abtastpunkte sel (Indizes oder Wahrheitswerte), ohne Sortieren."""
+    if sel.dtype == bool:
+        sel = np.flatnonzero(sel)
+    if len(sel) < 200_000:
+        return np.unique(a.spix[sel])
+    drin = np.zeros(len(a.idx), bool)
+    drin[a.spix[sel]] = True
+    return np.flatnonzero(drin)
+
+
 def _alle_pixel(pa, pb, pc, W, H, zeilen=None, stueck=4_000_000):
     """Je Fläche die Pixel, deren Mitte im Dreieck liegt, in Stücken: (Pixel flach, Fläche)."""
     lo = np.minimum(np.minimum(pa, pb), pc)
@@ -628,6 +649,103 @@ class Nachbau:
         belegt[a.idx] = True
         return _auffuellen(bild, belegt.reshape(a.H, a.W), 4), sorted(set(hinweise))
 
+    def inhalt(self, item):
+        """Was eine Malebene selbst gemalt hat (Pinsel, Radierer, Verwischen, einheitliche Füllung): Deckung (H, W) 0..1,
+        je Kanal die Farbe {Kanal: Liste von Werten} (eine Farbe) oder ein Bild (H, W, k) (mehrere Farben), Hinweise.
+        Ohne gemalten Inhalt (None, {}, Hinweise). Farben wie in Painter gespeichert (linear)."""
+        from .spp import KANAL
+        hinweise = []
+
+        def flach(items):
+            for s in items or []:
+                if not s or not s.get("enabled", True):
+                    continue
+                if s.get("__class") == "DataActionGroup":
+                    yield from flach((s.get("subStack") or {}).get("items"))
+                else:
+                    yield s
+        schritte = list(flach((item.get("actions") or {}).get("items")))
+        if not any(s.get("__class") in ("DataActionPaint", "DataActionEraser", "DataActionSmudge") for s in schritte):
+            return None, {}, hinweise
+
+        def farben_von(quellen):
+            out = {}
+            for q in quellen or []:
+                if not q:
+                    continue
+                for bit, ch in KANAL.items():
+                    if (q.get("channelTypes") or 0) & bit:
+                        if q.get("__class") == "DataSourceUniform" and q.get("color") is not None:
+                            out[ch] = tuple(float(x) for x in q["color"])
+                        else:
+                            out[ch] = None
+            return out
+        # welche Farben je Kanal vorkommen: eine Farbe braucht kein Bild
+        je_kanal = {}
+        for s in schritte:
+            k = s.get("__class")
+            f = farben_von(s.get("sourceColor") if k == "DataActionPaint" else s.get("sources") if k == "DataActionFill" else None)
+            for ch, c in f.items():
+                je_kanal.setdefault(ch, set()).add(c)
+        for ch, cs in je_kanal.items():
+            if None in cs:
+                hinweise.append(tr("Malebene: Kanal %s malt mit einem Muster, als einheitliche Farbe übernommen") % ch)
+        einfach = {ch: next(c for c in cs if c is not None) for ch, cs in je_kanal.items()
+                   if len([c for c in cs if c is not None]) == 1}
+        bunt = [ch for ch, cs in je_kanal.items() if len([c for c in cs if c is not None]) > 1]
+        a = self.a
+        n = len(a.idx)
+        A = np.zeros(n, np.float32)
+        P = {ch: np.zeros((n, 3), np.float32) for ch in bunt}  # vormultipliziert mit der Deckung
+        voll = [{"__class": "DataSourceUniform", "color": [1.0, 1.0, 1.0]}]
+        for s in schritte:
+            k = s.get("__class")
+            try:
+                if k in ("DataActionPaint", "DataActionEraser"):
+                    c = np.zeros(n, np.float32)
+                    self._striche(dict(s, sourceColor=voll), c, False, hinweise)
+                    if k == "DataActionEraser":
+                        A *= 1 - c
+                        for p in P.values():
+                            p *= (1 - c)[:, None]
+                    else:
+                        A[:] = A * (1 - c) + c
+                        f = farben_von(s.get("sourceColor"))
+                        for ch, p in P.items():
+                            if f.get(ch) is not None:
+                                p[:] = p * (1 - c)[:, None] + np.asarray(f[ch][:3], np.float32) * c[:, None]
+                            else:
+                                p *= (1 - c)[:, None]
+                elif k == "DataActionFill":
+                    f = farben_von(s.get("sources"))
+                    A[:] = 1.0
+                    for ch, p in P.items():
+                        p[:] = np.asarray(f[ch][:3], np.float32) if f.get(ch) is not None else 0.0
+                elif k == "DataActionSmudge":
+                    self._verwischen(s, A)
+                    for p in P.values():
+                        for j in range(3):
+                            spalte = np.ascontiguousarray(p[:, j])
+                            self._verwischen(s, spalte)
+                            p[:, j] = spalte
+                elif k != "DataActionAnchor":
+                    hinweise.append(tr("Malebene: Schritt %s nicht übernommen") % k.replace("DataAction", ""))
+            except Exception as e:
+                hinweise.append(tr("Malebene: Schritt %s fehlgeschlagen: %s") % (k.replace("DataAction", ""), e))
+        belegt = np.zeros(a.H * a.W, bool)
+        belegt[a.idx] = True
+        belegt = belegt.reshape(a.H, a.W)
+
+        def bild(werte):
+            b = np.zeros(a.H * a.W, np.float32)
+            b[a.idx] = werte
+            return _auffuellen(b.reshape(a.H, a.W), belegt, 4)
+        farben = dict(einfach)
+        for ch, p in P.items():
+            v = p / np.maximum(A, 1e-6)[:, None]
+            farben[ch] = np.stack([bild(v[:, j]) for j in range(3)], -1)
+        return bild(A), farben, sorted(set(hinweise))
+
     def bild(self, fuellung, rgba):
         """Ein Bild einer Füllung so auf die UVs legen, wie Painter es zeigt.
         rgba: (h, w, 4) uint8. Gibt ((H, W, 4) float32 0..1, Hinweise); Alpha 0 heißt: dort liegt das Bild nicht."""
@@ -752,7 +870,7 @@ class Nachbau:
                 continue
             gruppen = np.unique(g[list(flaechen)])
             wahl = np.isin(g, gruppen)
-            wert[np.unique(a.spix[wahl[a.f]])] = farbe
+            wert[_pixel_von_punkten(a, wahl[a.f])] = farbe
 
     def _klick(self, h, spiegel):
         a = self.a
@@ -856,8 +974,11 @@ class Nachbau:
                     dk = None
                 if not len(sel):
                     continue
-                if dk is None:
-                    sel = np.unique(a.spix[sel])  # Abtastpunkte -> Pixel
+                if isinstance(sel, _Pixel):
+                    sel = sel.px
+                    d_ = deck
+                elif dk is None:
+                    sel = _pixel_von_punkten(a, sel)  # Abtastpunkte -> Pixel
                     d_ = deck
                 else:
                     # je Pixel die größte Deckung seiner Abtastpunkte
@@ -1497,10 +1618,11 @@ class Nachbau:
             if i + 1 < len(xy):
                 d.line([tuple(xy[i]), tuple(xy[i + 1])], fill=255, width=max(int(round(2 * rp)), 1))
         maske = np.asarray(bild) > 127
-        y, x = np.divmod(a.sidx, a.W)
-        im = (x >= lo[0]) & (x < hi[0]) & (y >= lo[1]) & (y < hi[1])
-        sel = np.nonzero(im)[0]
-        return sel[maske[y[sel] - lo[1], x[sel] - lo[0]]]
+        # gleich als Pixel: nur der Ausschnitt, nicht alle Abtastpunkte des Sets
+        yy, xx = np.nonzero(maske)
+        flach = (yy + lo[1]).astype(np.int64) * a.W + (xx + lo[0])
+        i = np.minimum(np.searchsorted(a.idx, flach), len(a.idx) - 1)
+        return _Pixel(i[a.idx[i] == flach])
 
     # ------------------------------------------------ Füllung und Filter
 

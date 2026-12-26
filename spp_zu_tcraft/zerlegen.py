@@ -84,7 +84,10 @@ def _quellen(it, anker=None, tiefe=0):
                     adr = _bild_adresse(s)
                     q[ch] = ("b", adr) if adr else ("p", c)
                 elif c == "DataSourceReference" and anker and tiefe < 8:
-                    ziel = anker.get(((s.get("reference") or {}).get("source")))
+                    quelle = (s.get("reference") or {}).get("source")
+                    if isinstance(quelle, (list, tuple)) and quelle:  # neuere Painter: (Anker-Nummer, Ausgang)
+                        quelle = quelle[0]
+                    ziel = anker.get(quelle)
                     zq = _quellen(ziel, anker, tiefe + 1).get(ch) if ziel is not None else None
                     if zq and zq[0] == "u":
                         q[ch] = ("u", _stufen(zq[1], s.get("levels")))
@@ -128,6 +131,22 @@ def _mischung(it):
     return out
 
 
+MALSCHRITTE = ("DataActionPaint", "DataActionEraser", "DataActionSmudge")
+
+
+def _schritt_klassen(items):
+    """Klassen aller Schritte, Gruppen aufgelöst, ohne Anker."""
+    out = []
+    for a in items or []:
+        if not a:
+            continue
+        if a.get("__class") == "DataActionGroup":
+            out += _schritt_klassen((a.get("subStack") or {}).get("items"))
+        elif a.get("__class") != "DataActionAnchor":
+            out.append(a.get("__class"))
+    return out
+
+
 def knoten(it, anker=None):
     n = {"name": it.get("label") or "Ebene", "sichtbar": bool(it.get("enabled", True)),
          "hatMaske": it.get("maskActions") is not None, "maske": None,
@@ -149,7 +168,10 @@ def knoten(it, anker=None):
         acts = [a.get("__class") for a in ((it.get("actions") or {}).get("items") or [])
                 if a and a.get("__class") != "DataActionAnchor"]
         n["fremd"] = not alles_aus and (any(a != "DataActionFill" for a in acts) or any(v[0] == "p" for v in n["q"].values()))
-        if n["fremd"] and any(a != "DataActionFill" for a in acts):
+        # gemalter Inhalt (Pinsel, Radierer, Verwischen) wird wie eine Maske nachgespielt, siehe Nachbau.inhalt
+        flach = _schritt_klassen((it.get("actions") or {}).get("items"))
+        n["malt"] = not alles_aus and any(k in MALSCHRITTE for k in flach)
+        if n["fremd"] and any(k not in MALSCHRITTE + ("DataActionFill",) for k in flach):
             n["hinweise"].append(tr("enthält Pinselstriche oder Effekte, die nicht übertragen werden"))
         fremd = {}
         for ch, (k, v) in n["q"].items():

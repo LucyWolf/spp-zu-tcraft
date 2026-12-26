@@ -313,15 +313,61 @@ def _einheitlich(ch, x):
 def _bild(d: bytes) -> np.ndarray:
     """Eine eingebettete Bild-Ressource als RGBA uint8."""
     m, o = _qt_kopf(d)
+    fmt = m.get("format", "BGRA8")
+    h, w = m["height"], m["width"]
+    if m.get("compression") == "jp2":
+        return _bild_jp2(d, o, h, w)
     if m.get("compression") == "lz4":
         roh = lz4.block.decompress(d[o:o + m["dataSizeLZ4"]], uncompressed_size=m["dataSizeRaw"])
     else:
         roh = d[o:o + m["dataSizeRaw"]]
-    fmt = m.get("format", "BGRA8")
-    if fmt != "BGRA8":
+    # Format: (Kanäle, Datentyp, Reihenfolge nach RGBA)
+    formate = {"BGRA8": (4, np.uint8, [2, 1, 0, 3]), "RGBA8": (4, np.uint8, [0, 1, 2, 3]),
+               "LUM8": (1, np.uint8, None), "LUM16": (1, np.uint16, None), "LUM16F": (1, np.float16, None),
+               "LUM32F": (1, np.float32, None), "RGBA16": (4, np.uint16, [0, 1, 2, 3]),
+               "RGBA16F": (4, np.float16, [0, 1, 2, 3]), "RGBA32F": (4, np.float32, [0, 1, 2, 3])}
+    if fmt not in formate:
         raise SppFehler(tr("Bildformat %s wird noch nicht unterstützt") % fmt)
-    a = np.frombuffer(roh, np.uint8).reshape(m["height"], m["pitch"] // 4, 4)[:, :m["width"]]
-    return a[..., [2, 1, 0, 3]].copy()
+    n, typ, folge = formate[fmt]
+    groesse = np.dtype(typ).itemsize * n
+    a = np.frombuffer(roh, typ, count=h * (m["pitch"] // groesse) * n).reshape(h, m["pitch"] // groesse, n)[:, :w]
+    if typ == np.uint8:
+        x = a
+    elif typ == np.uint16:
+        x = (a.astype(np.uint32) * 255 + 32767) // 65535
+    else:
+        x = np.clip(np.rint(a.astype(np.float32) * 255.0), 0, 255)
+    x = x.astype(np.uint8)
+    if folge is None:  # Graustufen: als Farbe ohne Durchsicht
+        return np.dstack([x[..., 0]] * 3 + [np.full((h, w), 255, np.uint8)])
+    return np.ascontiguousarray(x[..., folge])
+
+
+def _bild_jp2(d: bytes, o: int, h: int, w: int) -> np.ndarray:
+    """Bild aus JPEG-2000-Kacheln (Painter speichert so u. a. gebackene Karten). Vor jeder Kachel steht ihre Lage in
+    Schritten von 256 Pixeln (x0, y0, x1, y1 als 32-Bit-Zahlen, davon zählen die unteren 16 Bit)."""
+    import io
+    from PIL import Image
+    sig = b"\x00\x00\x00\x0cjP  \r\n\x87\n"
+    out = np.zeros((h, w, 4), np.uint8)
+    i = d.find(sig, o)
+    while i >= 0:
+        x0, y0, x1, y1 = [q & 0xFFFF for q in struct.unpack_from(">IIII", d, i - 26)]
+        p = i
+        while p + 8 <= len(d):
+            ln, typ = struct.unpack_from(">I4s", d, p)
+            if ln < 8:
+                p = len(d)
+                break
+            p += ln
+            if typ == b"jp2c":
+                break
+        k = np.asarray(Image.open(io.BytesIO(d[i:p])).convert("RGBA"))
+        ya, yb, xa, xb = y0 * 256, min(y1 * 256, h), x0 * 256, min(x1 * 256, w)
+        if yb > ya and xb > xa:
+            out[ya:yb, xa:xb] = k[:yb - ya, :xb - xa]
+        i = d.find(sig, p)
+    return out
 
 
 # ---------------------------------------------------------------- Modell

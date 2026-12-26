@@ -1,6 +1,7 @@
 """Eine .spp in ein TextureCraft-Projekt (.tcraft) umwandeln."""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -187,6 +188,49 @@ class Umwandler:
         self.bilder[schluessel] = name
         return name
 
+    def _maske_legen(self, lid, m8):
+        """Eine Maske (H, W) uint8 als Bild in die Ebene legen, zugeschnitten auf den Bereich, in dem etwas ist.
+        TextureCraft hält jedes Bild als Fließkomma-RGBA im Speicher (4096² sind 270 MB), auch wenn nur ein Fleck
+        darin gemalt ist; bei Hunderten Masken lief der Speicher voll. Das Stück wird über die UV-Projektion wieder
+        genau an seine Stelle gelegt, außerhalb ist nichts. Gleiche Masken teilen sich ein Bild."""
+        H, W = m8.shape
+        y0, y1, x0, x1 = kasten = self._kasten(m8)
+        stueck = np.ascontiguousarray(m8[y0:y1, x0:x1])
+        schluessel = (hashlib.sha1(stueck.tobytes()).hexdigest(), stueck.shape, y0, x0, H, W)
+        gemerkt = getattr(self, "maskenbilder", None)
+        if gemerkt is None:
+            gemerkt = self.maskenbilder = {}
+        nm = gemerkt.get(schluessel)
+        if nm is None:
+            nm = gemerkt[schluessel] = self._png("maske_%d.png" % lid, stueck, "L")
+        e = self.tc("mask.add.bitmap", layer=lid, image=nm)["effect"]
+        self._ausschnitt_legen(kasten, m8.shape, effect=e)
+        return e
+
+    @staticmethod
+    def _kasten(m8):
+        """(y0, y1, x0, x1) des Bereichs, in dem die Maske etwas hat, mit zwei leeren Pixeln Rand, damit das weiche
+        Lesen am Rand des Stücks nichts hineinzieht."""
+        H, W = m8.shape
+        zeilen = np.flatnonzero(m8.any(1))
+        spalten = np.flatnonzero(m8.any(0))
+        return (max(int(zeilen[0]) - 2, 0), min(int(zeilen[-1]) + 3, H),
+                max(int(spalten[0]) - 2, 0), min(int(spalten[-1]) + 3, W))
+
+    def _ausschnitt_legen(self, kasten, form, **wo):
+        """Ein Bild, das nur den Ausschnitt ``kasten`` eines Bildes der Größe ``form`` (H, W) enthält, über die
+        UV-Projektion an seine Stelle legen; außerhalb liegt nichts."""
+        y0, y1, x0, x1 = kasten
+        H, W = form
+        h, w = y1 - y0, x1 - x0
+        if (h, w) == (H, W):
+            self._ueber_kacheln(**wo)
+            return
+        r = self.ras
+        # Bildkoordinate = UV × tiling + offset (UV einer Kachel 0..1, Bildzeilen von oben)
+        self.tc("layer.fill.projection", projection="uv", wrap="none",
+                tiling=[W / (r.nu * float(w)), H / (r.nv * float(h))], offset=[-x0 / float(w), -y0 / float(h)], **wo)
+
     def _ueber_kacheln(self, **wo):
         """Eine Füllung oder Maske, deren Bild alle Kacheln nebeneinander enthält, über die Kacheln spannen."""
         r = self.ras
@@ -233,11 +277,13 @@ class Umwandler:
                 if not self.wahl:
                     self._painter_aufloesung(mat, ts, sb)
                 self._set_bauen(mat, ts, sb)
-            self.melden(tr("Mit Substance vergleichen"), 0.9)
-            for mat, ts in arbeit:
-                sb = next(s for s in self.bericht.sets if s.name == mat.name)
+                # gleich vergleichen und Painters Ergebnis freigeben: am Ende für alle Sets auf einmal lagen bei
+                # 4096 je Set rund 400 MB im Speicher, bei vielen Sets mehr als die Masken selbst brauchen
                 if not sb.fehler:
+                    self.melden(tr("Mit Substance vergleichen") + ": " + mat.name)
                     sb.ende = self._vergleich(mat, ts)[2]
+                for lager in (getattr(self, "ergebnisse", {}), getattr(self, "abdeckung", {}), getattr(self, "leer", {})):
+                    lager.pop(ts, None)
             for mat, ts in arbeit:
                 try:
                     self.tc("textureSet.rename", ts=ts, name=mat.name)
@@ -420,7 +466,7 @@ class Umwandler:
     def _masken(self, nodes, mat_index, raster, sb, painter_R=0):
         """Jeder Ebene mit Maske ihre Form aus Painters Malschritten geben (``maskenbild``). Gerechnet wird so fein,
         wie Painter das Set hat, und dann auf die gewählte Auflösung gebracht (verkleinert oder weich vergrößert)."""
-        mit = [n for n in zl.alle(nodes) if n["hatMaske"] or _bildquellen(n)]
+        mit = [n for n in zl.alle(nodes) if n["hatMaske"] or _bildquellen(n) or n.get("malt")]
         if not mit:
             return
         # in Painters Auflösung: feiner steckt in der Datei nicht, gröber gäbe Treppen. Bei größerer Wahl wird weich
@@ -433,7 +479,7 @@ class Umwandler:
             sb.hinweise.append(tr("Masken in %d Teilen gerechnet (Speichergrenze %g GB)") % (streifen, self.speicher_gb))
         rand = max(32, Rm // 16)  # Überlappung, damit Weichzeichnen und Verwischen an den Streifenrändern stimmen
         grenzen = np.linspace(0, H, streifen + 1).astype(int)
-        masken, bilder = {}, {}
+        masken, bilder, inhalte, inhalt_bilder = {}, {}, {}, {}
         for k in range(streifen):
             y0, y1 = int(grenzen[k]), int(grenzen[k + 1])
             zeilen = None if streifen == 1 else (max(0, y0 - rand), min(H, y1 + rand))
@@ -441,7 +487,8 @@ class Umwandler:
             nb = Nachbau(atlas)
             if k == 0:
                 self.melden(tr("Masken: %s – %s") % (sb.name, tr("sichtbare Teile")))
-                erlaubt = nb.fremde_pruefen([n["roh"] for n in mit if n["hatMaske"]])
+                erlaubt = nb.fremde_pruefen([n["roh"] for n in mit if n["hatMaske"]]
+                                            + [{"maskActions": n["roh"].get("actions")} for n in mit if n.get("malt")])
             nb.fremd_erlaubt = erlaubt
             gelegt = {}
             for n in mit:
@@ -454,6 +501,19 @@ class Umwandler:
                         # halbe Genauigkeit reicht für Masken und spart bei vielen Ebenen viel Speicher
                         ziel = masken.setdefault(id(n), np.zeros(m.shape, np.float16))
                         ziel[y0:y1] = m[y0:y1]
+                # gemalter Inhalt einer Malebene: Deckung, Farben je Kanal
+                if n.get("malt"):
+                    dk, farben, hinweise = nb.inhalt(n["roh"])
+                    n["hinweise"].extend(hinweise)
+                    if dk is not None:
+                        ziel = inhalte.setdefault(id(n), np.zeros(dk.shape, np.float16))
+                        ziel[y0:y1] = dk[y0:y1]
+                        for ch, f in farben.items():
+                            if isinstance(f, np.ndarray):
+                                ziel = inhalt_bilder.setdefault((id(n), ch), np.zeros(f.shape, np.float16))
+                                ziel[y0:y1] = f[y0:y1]
+                            else:
+                                n.setdefault("inhalt_farben", {})[ch] = f
                 # eingebettete Bilder dorthin legen, wo Painter sie zeigt
                 for ch, (fuellung, adr) in _bildquellen(n).items():
                     schluessel = (id(fuellung), adr)
@@ -495,6 +555,24 @@ class Umwandler:
             m = masken.pop(id(n), None)
             if m is not None:
                 m = auf_groesse(m)
+            dk = inhalte.pop(id(n), None)
+            if dk is not None:
+                # Malebene: was sie gemalt hat, ist ihre Form; die Farbe kommt aus den Malschritten
+                dk = auf_groesse(dk)
+                m = dk if m is None else m * dk
+                for ch, f in (n.get("inhalt_farben") or {}).items():
+                    n["q"][ch] = ("u", list(f))
+                for ch in KANAELE:
+                    b = inhalt_bilder.pop((id(n), ch), None)
+                    if b is None:
+                        continue
+                    b = np.stack([auf_groesse(b[..., c]) for c in range(3)], -1)
+                    if ch == "baseColor":
+                        b = zl.srgb(b)
+                    elif ch == "height":
+                        b = b + 0.5
+                    b = (np.clip(b, 0, 1) * 255 + 0.5).astype(np.uint8)
+                    n.setdefault("platziert", {})[ch] = b if ch in ("baseColor", "normal") else b[..., 0]
             if alpha is not None:
                 m = alpha if m is None else m * alpha
             if m is not None:
@@ -626,15 +704,30 @@ class Umwandler:
                 if v is not None:
                     kw[ch] = float(v)
             lid = tc("layer.add.fill", **kw)["layer"]
+            # gelegte Bilder nur so groß wie die Maske: außerhalb zeigt die Ebene nichts, und TextureCraft hält jedes
+            # Bild in voller Größe als Fließkomma im Speicher. Geht nur, wenn kein anderes Bild der Ebene dieselbe
+            # Projektion braucht.
+            platziert = n.get("platziert") or {}
+            m = n.get("maskenbild")
+            kasten = None
+            if platziert and m is not None and m.max() >= 0.5 / 255 and not any(
+                    (q.get(ch) or ("",))[0] == "b" and ch not in platziert for ch in KANAELE):
+                kasten = self._kasten((np.clip(m, 0, 1) * 255 + 0.5).astype(np.uint8))
             for ch in KANAELE:
                 src = q.get(ch)
                 try:
-                    gelegt = (n.get("platziert") or {}).get(ch)
+                    gelegt = platziert.get(ch)
                     if gelegt is not None:
                         extra = {"normalFormat": "openGl"} if ch == "normal" else {}
+                        if kasten is not None:
+                            form = gelegt.shape[:2]
+                            gelegt = np.ascontiguousarray(gelegt[kasten[0]:kasten[1], kasten[2]:kasten[3]])
                         tc("layer.fill.set", layer=lid, channel=ch, image=self._png(
                             "bild_%d_%s.png" % (lid, ch), gelegt, "RGB" if gelegt.ndim == 3 else "L"), **extra)
-                        self._ueber_kacheln(layer=lid)
+                        if kasten is not None:
+                            self._ausschnitt_legen(kasten, form, layer=lid)
+                        else:
+                            self._ueber_kacheln(layer=lid)
                         continue
                     if src and src[0] == "b":
                         name = self._painter_bild(src[1], ch)
@@ -660,11 +753,12 @@ class Umwandler:
         if unter is not None:
             tc("layer.move", layer=lid, above=unter)
         m = n.get("maskenbild")
-        if m is not None and m.max() > 0:
-            nm = self._png("maske_%d.png" % lid, (np.clip(m, 0, 1) * 255 + 0.5).astype(np.uint8), "L")
-            e = tc("mask.add.bitmap", layer=lid, image=nm)["effect"]
-            self._ueber_kacheln(effect=e)
-        elif n["hatMaske"]:
+        m8 = None if m is None else (np.clip(m, 0, 1) * 255 + 0.5).astype(np.uint8)
+        if m8 is not None and m8.min() == 255:
+            tc("mask.add.white", layer=lid)
+        elif m8 is not None and m8.max() > 0:
+            self._maske_legen(lid, m8)
+        elif n["hatMaske"] or n.get("malt"):
             tc("mask.add.black", layer=lid)
         if not n["sichtbar"]:
             tc("layer.visible", layer=lid, visible=False)
