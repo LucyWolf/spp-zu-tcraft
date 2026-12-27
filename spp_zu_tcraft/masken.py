@@ -112,6 +112,30 @@ def _schnur(punkte, laenge):
     return aus
 
 
+def _bary(q, a, b, c):
+    """Baryzentrische Anteile von Punkten q in Dreiecken (a, b, c), auf das Dreieck begrenzt (beliebige Dimension)."""
+    v0, v1, v2 = b - a, c - a, q - a
+    d00 = (v0 * v0).sum(1)
+    d01 = (v0 * v1).sum(1)
+    d11 = (v1 * v1).sum(1)
+    d20 = (v2 * v0).sum(1)
+    d21 = (v2 * v1).sum(1)
+    den = d00 * d11 - d01 * d01
+    den = np.where(np.abs(den) < 1e-20, 1.0, den)
+    l1 = np.clip((d11 * d20 - d01 * d21) / den, 0, 1)
+    l2 = np.clip((d00 * d21 - d01 * d20) / den, 0, 1)
+    s_ = l1 + l2
+    zu = s_ > 1
+    l1[zu] /= s_[zu]
+    l2[zu] /= s_[zu]
+    return 1 - l1 - l2, l1, l2
+
+
+def _bary3(p, a, b, c):
+    """Wie _bary für einen Punkt p gegen viele Dreiecke im Raum (auf ihre Ebene gelegt)."""
+    return _bary(np.broadcast_to(p, a.shape), a, b, c)
+
+
 def _glatt(x):
     x = np.clip(x, 0.0, 1.0)
     return x * x * (3 - 2 * x)
@@ -519,6 +543,58 @@ class Atlas:
             if feld.size and feld.max() > 0:
                 return int(feld[feld > 0].flat[0]) - 1
         return None
+
+    def punkt_bei_uv(self, uv):
+        """Punkte auf dem Modell zu UV-Koordinaten (n, 2); ohne Fläche dort NaN."""
+        uv = np.asarray(uv, np.float64)
+        P = np.full((len(uv), 3), np.nan)
+        x = np.clip((uv[:, 0] * self.R).astype(np.int64), 0, self.W - 1)
+        y = np.clip(((self.nv - uv[:, 1]) * self.R).astype(np.int64), 0, self.H - 1)
+        f = self.ids_bild[y, x].astype(np.int64) - 1
+        for i in np.nonzero(f < 0)[0]:
+            g = self.flaeche_bei_uv(uv[i, 0], uv[i, 1])
+            f[i] = -1 if g is None else g
+        ok = f >= 0
+        if not ok.any():
+            return P
+        f = f[ok]
+        l0, l1, l2 = _bary(uv[ok], self.UA[f], self.UB[f], self.UC[f])
+        P[ok] = l0[:, None] * self.A[f] + l1[:, None] * self.B[f] + l2[:, None] * self.C[f]
+        return P
+
+    def uv_bei_punkt(self, P):
+        """UV der nächsten Stelle auf dem Modell zu Punkten (n, 3) (NaN bleibt NaN). Gesucht wird unter den Flächen,
+        deren Mitte in der Nähe liegt; der Punkt wird auf ihre Ebene gelegt."""
+        if getattr(self, "_flaechen_gitter", None) is None:
+            mitte = (self.A + self.B + self.C) / 3
+            kante = np.maximum(np.linalg.norm(self.B - self.A, axis=1), np.linalg.norm(self.C - self.A, axis=1))
+            zelle = max(float(np.percentile(kante, 98)), self.diag * 1e-4)
+            lo = mitte.min(0) - zelle
+            q = ((mitte - lo) // zelle).astype(np.int64)
+            schl = (q[:, 0] << 42) | (q[:, 1] << 21) | q[:, 2]
+            ordn = np.argsort(schl, kind="stable")
+            self._flaechen_gitter = (lo, zelle, schl[ordn], ordn, mitte)
+        lo, zelle, schl, ordn, mitte = self._flaechen_gitter
+        P = np.asarray(P, np.float64)
+        out = np.full((len(P), 2), np.nan)
+        for i in np.nonzero(np.isfinite(P[:, 0]))[0]:
+            q = ((P[i] - lo) // zelle).astype(np.int64)
+            kand = []
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        k = ((q[0] + dx) << 42) | ((q[1] + dy) << 21) | (q[2] + dz)
+                        a_, b_ = np.searchsorted(schl, [k, k + 1])
+                        if b_ > a_:
+                            kand.append(ordn[a_:b_])
+            if not kand:
+                continue
+            f = np.concatenate(kand)
+            l0, l1, l2 = _bary3(P[i], self.A[f], self.B[f], self.C[f])
+            nah = l0[:, None] * self.A[f] + l1[:, None] * self.B[f] + l2[:, None] * self.C[f]
+            j = int(np.argmin(((nah - P[i]) ** 2).sum(1)))
+            out[i] = l0[j] * self.UA[f[j]] + l1[j] * self.UB[f[j]] + l2[j] * self.UC[f[j]]
+        return out
 
     def flaeche_im_strahl(self, o, d, n=None):
         """Die erste Fläche, deren Vorderseite der Strahl trifft (Painter zeigt Rückseiten nicht)."""
@@ -949,18 +1025,18 @@ class Nachbau:
             # hängt nur vom Strich ab, nicht von der Maske: darf vorausgerechnet werden
             pkt = np.array([p["position"][:2] for p in st["points"] if p], np.float64)
             anzahl = int(st.get("duplicateCount", 0) or 0)
+            # Symmetrie: die gespeicherte Matrix einmal, zweimal, … angewandt
+            kopien = []
+            if anzahl >= 1:
+                K = _gl(st["duplicateMatrix"]) if st.get("duplicateMatrix") else np.diag([-1.0, 1, 1, 1])
+                P = np.eye(4)
+                for _ in range(min(anzahl, 64)):
+                    P = K @ P
+                    kopien.append(P.copy())
             if st.get("viewType", 1) == 0:
-                return [self._strich_2d(st, pkt, groesse, raum, sp) for sp in ([False, True] if anzahl >= 1 else [False])]
-            else:
-                # Symmetrie: die gespeicherte Matrix einmal, zweimal, … auf die Tupfer angewandt
-                kopien = []
-                if anzahl >= 1:
-                    K = _gl(st["duplicateMatrix"]) if st.get("duplicateMatrix") else np.diag([-1.0, 1, 1, 1])
-                    P = np.eye(4)
-                    for _ in range(min(anzahl, 64)):
-                        P = K @ P
-                        kopien.append(P.copy())
-                return [self._strich_3d(st, pkt, groesse, raum, kopien, culling, spitze, abstand_t)]
+                # in der UV-Ansicht gemalt: Painter spiegelt am Modell, nicht in der Textur
+                return [self._strich_2d(st, pkt, groesse, raum, K) for K in [None] + kopien]
+            return [self._strich_3d(st, pkt, groesse, raum, kopien, culling, spitze, abstand_t)]
         if any(st and st.get("points") and st.get("viewType", 1) != 0 for st in s.get("strokes") or []):
             self._gitter_fuer(self._radius_welt(groesse, raum), weich=True)
         alle = [st for st in s.get("strokes") or [] if st and st.get("points")]
@@ -1582,16 +1658,25 @@ class Nachbau:
             if gut.any():
                 _ziehen(bild, a.W, a.H, lin[gut], spitze(weit[gut]).astype(np.float32) * deck, mitten[i - 1] - c)
 
-    def _strich_2d(self, st, pkt, groesse, raum, spiegel):
-        """Strich in der UV-Ansicht: die Punkte sind UV-Koordinaten (über alle Kacheln)."""
+    def _strich_2d(self, st, pkt, groesse, raum, kopie=None):
+        """Strich in der UV-Ansicht: die Punkte sind UV-Koordinaten (über alle Kacheln). `kopie`: Symmetrie-Matrix;
+        die Punkte werden aufs Modell gelegt, dort gespiegelt und wieder in UV zurückgerechnet (die Gegenseite
+        liegt in der Textur meist ganz woanders als gegenüber der Mitte)."""
         a = self.a
         uvp = _schnur(pkt, float(st.get("lazyDistance", 0) or 0))
-        if spiegel:
-            uvp[:, 0] = np.floor(uvp[:, 0]) + 1 - (uvp[:, 0] - np.floor(uvp[:, 0]))
+        if kopie is not None:
+            P = a.punkt_bei_uv(uvp)
+            ok = np.isfinite(P[:, 0])
+            P[ok] = (np.c_[P[ok], np.ones(int(ok.sum()))] @ kopie.T)[:, :3]
+            uvp = a.uv_bei_punkt(P)
+        gueltig = np.isfinite(uvp[:, 0])
+        if not gueltig.any():
+            return None
         if raum == 1:
             # Größe auf dem Modell: über die Pixelgröße der Fläche unter dem Strich in UV umrechnen
             f = None
-            for u, v in uvp[:: max(1, len(uvp) // 8)]:
+            g = uvp[gueltig]
+            for u, v in g[:: max(1, len(g) // 8)]:
                 f = a.flaeche_bei_uv(u, v)
                 if f is not None:
                     break
@@ -1603,8 +1688,8 @@ class Nachbau:
         R = a.R
         px = np.c_[uvp[:, 0] * R, (a.nv - uvp[:, 1]) * R]
         rp = max(r * R, 0.5)
-        lo = np.floor(px.min(0) - rp - 1).astype(int)
-        hi = np.ceil(px.max(0) + rp + 1).astype(int)
+        lo = np.floor(px[gueltig].min(0) - rp - 1).astype(int)
+        hi = np.ceil(px[gueltig].max(0) + rp + 1).astype(int)
         lo = np.maximum(lo, 0)
         hi = np.minimum(hi, [a.W, a.H])
         if np.any(hi <= lo):
@@ -1612,10 +1697,14 @@ class Nachbau:
         bild = Image.new("L", (int(hi[0] - lo[0]), int(hi[1] - lo[1])), 0)
         d = ImageDraw.Draw(bild)
         xy = px - lo
+        # gespiegelte Punkte können über eine Naht springen: dort keine Linie quer durch die Textur ziehen
+        sprung = max(8 * rp, 0.02 * R) if kopie is not None else np.inf
         for i in range(len(xy)):
+            if not gueltig[i]:
+                continue
             x, y = xy[i]
             d.ellipse([x - rp, y - rp, x + rp, y + rp], fill=255)
-            if i + 1 < len(xy):
+            if i + 1 < len(xy) and gueltig[i + 1] and np.hypot(*(xy[i + 1] - xy[i])) <= sprung:
                 d.line([tuple(xy[i]), tuple(xy[i + 1])], fill=255, width=max(int(round(2 * rp)), 1))
         maske = np.asarray(bild) > 127
         # gleich als Pixel: nur der Ausschnitt, nicht alle Abtastpunkte des Sets

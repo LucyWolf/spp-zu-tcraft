@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.27
+
+**Symmetrie beim Malen in der UV-Ansicht landete an falschen Stellen.** Wer in Painters UV-Ansicht mit Symmetrie malt, bekommt die Kopie auf der Gegenseite des Modells. Das Tool spiegelte stattdessen in der Textur links gegen rechts. Die Gegenseite liegt in der Textur aber meist ganz woanders, die Kopie landete so mitten auf fremden Flächen: schwarze Linien quer über den Bauch, Flecken, wo keine hingehören. Jetzt wird jeder Punkt eines solchen Strichs aufs Modell gelegt, dort gespiegelt und wieder in die Textur zurückgerechnet. In einem Testprojekt sank die Abweichung zu Painter beim Körper um 43 %, bei den Haaren um 23 %, in einem anderen bei einem Ohren-Set um 84 %.
+*Symmetry for strokes painted in the UV view is now mirrored on the model, as Painter does, instead of left to right in the texture.*
+
 ## 1.0.26
 
 **Malebenen kamen leer an.** Projekte, in denen direkt auf Malebenen gemalt wurde statt mit Füllebenen und Masken, verloren alles Gemalte: Das Tool übernahm nur Masken, nicht den Inhalt einer Malebene. Sets mit Tausenden Strichen wichen dadurch um ein Drittel von Painter ab. Jetzt spielt das Tool die Malschritte einer Malebene nach (Pinsel, Radierer, Verwischen, Füllen) und legt Deckung und Farben in eine Ebene. Malt eine Ebene mit einer Farbe, bleibt es eine einfarbige Füllung; mit mehreren Farben wird daraus ein Bild.
