@@ -941,18 +941,25 @@ class Nachbau:
 
     def _fuellklicks(self, s, wert):
         a = self.a
+        vorige = None
         for h in s.get("hits") or []:
             if not h:
                 continue
             farbe = float((h.get("color") or [1.0])[0])
-            g = a.gruppe(int(h.get("granularity", 3)))
+            art = int(h.get("granularity", 3))
+            g = a.gruppe(art)
             gespiegelt = [False, True] if int(h.get("duplicateCount", 0) or 0) >= 1 else [False]
             flaechen = set()
             if h["__class"] == "DataDecalHitPunctual":
-                for sp in gespiegelt:
-                    f = self._klick(h, sp)
-                    if f is not None:
-                        flaechen.add(f)
+                # Gezogen statt geklickt: Painter speichert nur die Mausereignisse, füllt aber alles, worüber der
+                # Zeiger dazwischen gefahren ist. Ohne die Zwischenpunkte blieben Lücken zwischen den Dreiecken
+                # (schwarz-weiße Dreiecksmuster an Lippen und Nase).
+                for hh in self._zwischenklicks(vorige, h) if art in (0, 1) else [h]:
+                    for sp in gespiegelt:
+                        f = self._klick(hh, sp)
+                        if f is not None:
+                            flaechen.add(f)
+                vorige = h
             elif h["__class"] == "DataDecalHitRect":
                 for sp in gespiegelt:
                     flaechen.update(self._rechteck(h, sp))
@@ -962,13 +969,43 @@ class Nachbau:
             wahl = np.isin(g, gruppen)
             wert[_pixel_von_punkten(a, wahl[a.f])] = farbe
 
+    @staticmethod
+    def _zwischenklicks(vorige, h, schritt=0.004, sprung=0.15):
+        """Der Klick h und, wenn er dieselbe Fahrt wie der vorige fortsetzt (gleiche Ansicht, gleiche Farbe und Art,
+        nahe beieinander), Zwischenpunkte auf der Strecke dazwischen."""
+        if (vorige is None or vorige.get("viewType", 1) != h.get("viewType", 1)
+                or vorige.get("projViewInvMatrix") != h.get("projViewInvMatrix")
+                or vorige.get("color") != h.get("color") or vorige.get("granularity") != h.get("granularity")):
+            return [h]
+        p0 = np.array(vorige["position"][:2], np.float64)
+        p1 = np.array(h["position"][:2], np.float64)
+        weit = float(np.linalg.norm(p1 - p0))
+        if not np.isfinite(weit) or weit > sprung or weit <= schritt:
+            return [h]
+        n = min(int(np.ceil(weit / schritt)), 64)
+        aus = []
+        for t in np.linspace(0, 1, n + 1)[1:]:
+            hh = dict(h)
+            hh["position"] = list(p0 + (p1 - p0) * t)
+            aus.append(hh)
+        return aus
+
     def _klick(self, h, spiegel):
         a = self.a
         x, y = (float(v) for v in h["position"][:2])
         if h.get("viewType", 1) == 0:
-            if spiegel:
-                x = np.floor(x) + (1 - (x - np.floor(x)))
-            return a.flaeche_bei_uv(x, y)
+            f = a.flaeche_bei_uv(x, y)
+            if not spiegel or f is None:
+                return f
+            # in der UV-Ansicht geklickt: Painter spiegelt am Modell, nicht in der Textur
+            K = _gl(h["duplicateMatrix"]) if h.get("duplicateMatrix") else np.diag([-1.0, 1, 1, 1])
+            P = a.punkt_bei_uv(np.array([[x, y]]))
+            if not np.isfinite(P).all():
+                return None
+            uv = a.uv_bei_punkt((np.c_[P, np.ones(1)] @ K.T)[:, :3])
+            if not np.isfinite(uv).all():
+                return None
+            return a.flaeche_bei_uv(float(uv[0, 0]), float(uv[0, 1]))
         inv = _gl(h["projViewInvMatrix"])
         p0 = inv @ np.array([2 * x - 1, 2 * y - 1, -1.0, 1.0])
         p1 = inv @ np.array([2 * x - 1, 2 * y - 1, 1.0, 1.0])
@@ -983,15 +1020,23 @@ class Nachbau:
         p0 = np.array(h.get("position0") or h.get("positionStart") or [0, 0], np.float64)[:2]
         p1 = np.array(h.get("position1") or h.get("positionEnd") or [0, 0], np.float64)[:2]
         lo, hi = np.minimum(p0, p1), np.maximum(p0, p1)
+        if np.all(hi - lo < 0.004):
+            # aufgezogen, aber kaum bewegt: Painter füllt dann wie bei einem Klick die Fläche unter dem Zeiger
+            f = self._klick(dict(h, position=list((lo + hi) / 2)), spiegel)
+            return set() if f is None else {f}
         mitte = (a.A + a.B + a.C) / 3
         if spiegel:
             mitte = mitte * [-1, 1, 1]
         if h.get("viewType", 1) == 0:
             uv = (a.UA + a.UB + a.UC) / 3
-            if spiegel:
-                uv = np.c_[np.floor(uv[:, 0]) + 1 - (uv[:, 0] - np.floor(uv[:, 0])), uv[:, 1]]
-            drin = np.all((uv >= lo) & (uv <= hi), 1)
-            return set(np.nonzero(drin)[0].tolist())
+            drin = np.nonzero(np.all((uv >= lo) & (uv <= hi), 1))[0]
+            if not spiegel or not len(drin):
+                return set(drin.tolist())
+            # Painter spiegelt am Modell: die Flächen im Rechteck dort spiegeln und die nächste Fläche nehmen
+            K = _gl(h["duplicateMatrix"]) if h.get("duplicateMatrix") else np.diag([-1.0, 1, 1, 1])
+            m = ((a.A + a.B + a.C) / 3)[drin]
+            uv2 = a.uv_bei_punkt((np.c_[m, np.ones(len(m))] @ K.T)[:, :3])
+            return {f for f in (a.flaeche_bei_uv(float(u), float(v)) for u, v in uv2 if np.isfinite(u)) if f is not None}
         # Bildschirm-Rechteck: alle Flächen darin, auch verdeckte und abgewandte (Painter wählt sie durch das Modell
         # hindurch; nur die sichtbaren zu nehmen ließ an Fell und Falten dreieckige Löcher)
         M = np.linalg.inv(_gl(h["projViewInvMatrix"]))

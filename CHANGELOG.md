@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.29
+
+**Dreiecksmuster an Lippen, Nase und Augen.** Mit Painters Polygon-Füllwerkzeug kann man über das Modell ziehen statt einzeln zu klicken; gefüllt wird alles, worüber der Zeiger fährt. In der Datei stehen aber nur die einzelnen Mausereignisse, ein Punkt alle paar Millimeter. Das Tool füllte nur die Dreiecke unter diesen Punkten, dazwischen blieben Lücken, durch die die Ebene darunter schaute: schwarz-weiße oder rote Dreiecke. Jetzt wird die Strecke zwischen zwei Punkten derselben Ziehbewegung mitgefüllt. Im Testprojekt sank die Abweichung beim Körper um 2 %, rund um Nase und Ohren um 38 %.
+*Polygon fill drags now fill the faces between the stored mouse positions; this removes triangle patterns.*
+
+**Kurz aufgezogene Rechtecke füllten nichts.** Ein mit dem Rechteck-Modus kaum bewegter Klick ergab ein Rechteck ohne Fläche und damit keine Auswahl. Painter füllt dann die Fläche unter dem Zeiger, das Tool jetzt auch.
+*Near-zero rectangle selections act like a click.*
+
+**Füllen mit Symmetrie in der UV-Ansicht** spiegelte noch in der Textur statt am Modell, derselbe Fehler wie bei den Pinselstrichen vor 1.0.27.
+*Polygon fill with symmetry in the UV view is mirrored on the model.*
+
 ## 1.0.28
 
 **Ebenen mit anderem Mischmodus kamen als „Normal“ an.** Das Tool kannte nur einen Teil von Painters Mischmodi, alle anderen wurden zu „Normal“ und meldeten einen unbekannten Modus. Dazu fehlten Sättigung, Farbe, Wert, Tönung, Teilen und Abziehen in allen Varianten. Jetzt wird die vollständige Tabelle übernommen, gemessen vom Projekt spp-to-pawpaint. Nur Painters drei Normal-Map-Kombinationen haben in TextureCraft kein Gegenstück und melden sich weiter.
