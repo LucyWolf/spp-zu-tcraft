@@ -544,10 +544,12 @@ class Atlas:
                 return int(feld[feld > 0].flat[0]) - 1
         return None
 
-    def punkt_bei_uv(self, uv):
-        """Punkte auf dem Modell zu UV-Koordinaten (n, 2); ohne Fläche dort NaN."""
+    def punkt_bei_uv(self, uv, normalen=False):
+        """Punkte auf dem Modell zu UV-Koordinaten (n, 2); ohne Fläche dort NaN. Mit `normalen` auch die geglätteten
+        Normalen dort: (Punkte, Normalen)."""
         uv = np.asarray(uv, np.float64)
         P = np.full((len(uv), 3), np.nan)
+        N = np.full((len(uv), 3), np.nan)
         x = np.clip((uv[:, 0] * self.R).astype(np.int64), 0, self.W - 1)
         y = np.clip(((self.nv - uv[:, 1]) * self.R).astype(np.int64), 0, self.H - 1)
         f = self.ids_bild[y, x].astype(np.int64) - 1
@@ -556,11 +558,16 @@ class Atlas:
             f[i] = -1 if g is None else g
         ok = f >= 0
         if not ok.any():
-            return P
+            return (P, N) if normalen else P
         f = f[ok]
         l0, l1, l2 = _bary(uv[ok], self.UA[f], self.UB[f], self.UC[f])
         P[ok] = l0[:, None] * self.A[f] + l1[:, None] * self.B[f] + l2[:, None] * self.C[f]
-        return P
+        if not normalen:
+            return P
+        en = self.ecken_n[f]
+        x = l0[:, None] * en[:, 0] + l1[:, None] * en[:, 1] + l2[:, None] * en[:, 2]
+        N[ok] = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)
+        return P, N
 
     def uv_bei_punkt(self, P):
         """UV der nächsten Stelle auf dem Modell zu Punkten (n, 3) (NaN bleibt NaN). Gesucht wird unter den Flächen,
@@ -766,6 +773,9 @@ class Nachbau:
         for ch, cs in je_kanal.items():
             if None in cs:
                 hinweise.append(tr("Malebene: Kanal %s malt mit einem Muster, als einheitliche Farbe übernommen") % ch)
+        if not je_kanal:
+            # malt nur in Kanälen, die nicht übernommen werden (etwa AO oder eigene Kanäle): für TextureCraft leer
+            return None, {}, hinweise
         einfach = {ch: next(c for c in cs if c is not None) for ch, cs in je_kanal.items()
                    if len([c for c in cs if c is not None]) == 1}
         bunt = [ch for ch, cs in je_kanal.items() if len([c for c in cs if c is not None]) > 1]
@@ -776,6 +786,10 @@ class Nachbau:
         voll = [{"__class": "DataSourceUniform", "color": [1.0, 1.0, 1.0]}]
         for s in schritte:
             k = s.get("__class")
+            # Pinsel und Füllungen, die keinen übernommenen Kanal treffen, ändern hier nichts
+            if k in ("DataActionPaint", "DataActionFill") and not farben_von(
+                    s.get("sourceColor") if k == "DataActionPaint" else s.get("sources")):
+                continue
             try:
                 if k in ("DataActionPaint", "DataActionEraser"):
                     c = np.zeros(n, np.float32)
@@ -1448,29 +1462,52 @@ class Nachbau:
         if not weich:
             treffer = [pt for _, pt, _ in self._reichweite(mitte, nm, r, culling)]
             return np.unique(np.concatenate(treffer)) if treffer else None
-        pts, dks, kop = [], [], []
+        # Treffer laufend zusammenfassen statt alle zu sammeln: ein großer Pinsel mit vielen Tupfern trifft bei 4K
+        # sonst Hunderte Millionen Mal dieselben Punkte (so liefen über 60 GB Speicher voll)
+        stapel, menge = [], 0
+        schl_alt = wert_alt = None
+
+        def verdichten():
+            nonlocal schl_alt, wert_alt, stapel, menge
+            sch = np.concatenate([x[0] for x in stapel] + ([schl_alt] if schl_alt is not None else []))
+            wt = np.concatenate([x[1] for x in stapel] + ([wert_alt] if wert_alt is not None else []))
+            stapel, menge = [], 0
+            if spitze is not None:
+                u, wo = np.unique(sch, return_inverse=True)
+                summe = np.zeros(len(u))
+                np.add.at(summe, wo, wt)
+            else:
+                ordnung = np.lexsort((-wt, sch))
+                sch, wt = sch[ordnung], wt[ordnung]
+                erst = np.r_[True, sch[1:] != sch[:-1]]
+                u, summe = sch[erst], wt[erst]
+            schl_alt, wert_alt = u, summe
+
         for welcher, pt, weit in self._reichweite(mitte, nm, r, culling, weich=True):
+            if not len(pt):
+                continue
             px = self.a.pixelgroesse[self.a.f[pt]]
-            pts.append(pt)
-            kop.append(welcher // max(je_kopie or len(mitte), 1))
             dk = np.clip((1 - weit) * r / np.maximum(px, 1e-12) + 0.5, 0, 1)
             if spitze is not None:
                 dk = dk * spitze(np.minimum(weit, 1.0))
-            dks.append(dk)
-        if not pts:
-            return None
-        pt, dk = np.concatenate(pts), np.concatenate(dks)
-        if not len(pt):
+                # weiche Spitze: Deckung der Tupfer eines Strichs aufaddiert (1 - Produkt der Reste), wie Painter mit
+                # Fluss; Symmetrie-Kopien zählen einzeln (auf der Spiegelachse sonst doppelt)
+                k = (welcher // max(je_kopie or len(mitte), 1)).astype(np.int64)
+                stapel.append((pt.astype(np.int64) * 65 + np.minimum(k, 64),
+                               np.log(np.maximum(1 - dk, 1e-6)) * max(dichte, 1.0)))
+            else:
+                stapel.append((pt.astype(np.int64), dk))
+            menge += len(pt)
+            if menge > 8_000_000:
+                verdichten()
+        if stapel:
+            verdichten()
+        if schl_alt is None or not len(schl_alt):
             return None
         if spitze is not None:
-            # weiche Spitze: Deckung der Tupfer eines Strichs aufaddiert (1 - Produkt der Reste), wie Painter mit
-            # Fluss; Symmetrie-Kopien zählen einzeln (auf der Spiegelachse sonst doppelt)
-            k = np.concatenate(kop).astype(np.int64)
-            rest = np.log(np.maximum(1 - dk, 1e-6)) * max(dichte, 1.0)
-            schl, wo = np.unique(pt.astype(np.int64) * 65 + np.minimum(k, 64), return_inverse=True)
-            summe = np.zeros(len(schl))
-            np.add.at(summe, wo, rest)
-            pt, dk = schl // 65, 1 - np.exp(summe)
+            pt, dk = schl_alt // 65, 1 - np.exp(wert_alt)
+        else:
+            return schl_alt, wert_alt
         # je Abtastpunkt die größte Deckung
         ordnung = np.lexsort((-dk, pt))
         pt, dk = pt[ordnung], dk[ordnung]
@@ -1512,14 +1549,15 @@ class Nachbau:
             off = np.arange(int(anz.sum())) - np.repeat(np.cumsum(anz) - anz, anz)
             pt = ordnung[np.repeat(von, anz) + off]
             d = a.p[pt] - mitte[welcher].astype(np.float32)
-            if grenze is not None and grenze >= 0:
-                # mit Culling liegt alles Erreichbare höchstens √5·r weit weg
-                nah = np.einsum("ij,ij->i", d, d) <= np.float32(5 * (r + rand) ** 2)
-                pt, d, welcher = pt[nah], d[nah], welcher[nah]
+            # mit Culling liegt alles Erreichbare höchstens √5·r weit weg; ohne reicht es nur über rückwärtige
+            # Blätter weiter, und die erfasste das Gitter (±1 Zelle) ohnehin nur zufällig je nach Lage der Mitte
+            nah = np.einsum("ij,ij->i", d, d) <= np.float32(5 * (r + rand) ** 2)
+            pt, d, welcher = pt[nah], d[nah], welcher[nah]
             d = d.astype(np.float64)
             n = nm[welcher]
             entlang = np.einsum("ij,ij->i", d, n)
-            flach = np.linalg.norm(d - n * entlang[:, None], axis=1)
+            quer = d - n * entlang[:, None]
+            flach = np.sqrt(np.einsum("ij,ij->i", quer, quer))
             dreh = np.einsum("ij,ij->i", n, a.sn[pt])
             halb = np.sqrt(np.clip(0.5 * (1 + dreh), 0, 1))
             kurve = np.where(halb > 1e-3, flach * np.sqrt(np.maximum(1 - halb * halb, 0)) / np.maximum(halb, 1e-3), 0)
@@ -1674,15 +1712,17 @@ class Nachbau:
             return None
         if raum == 1:
             # Größe auf dem Modell: über die Pixelgröße der Fläche unter dem Strich in UV umrechnen
-            f = None
+            # an mehreren Stellen entlang des Strichs, auch zwischen den Punkten (eine gerade Linie hat nur zwei):
+            # eine einzelne winzige oder verzerrte Fläche unter dem ersten Punkt machte sonst ganze Linien haarfein
             g = uvp[gueltig]
-            for u, v in g[:: max(1, len(g) // 8)]:
-                f = a.flaeche_bei_uv(u, v)
-                if f is not None:
-                    break
-            if f is None:
+            if len(g) > 1:
+                weg = np.r_[0, np.cumsum(np.hypot(*np.diff(g, axis=0).T))]
+                t = np.linspace(0, weg[-1], 17)
+                g = np.c_[np.interp(t, weg, g[:, 0]), np.interp(t, weg, g[:, 1])]
+            groessen = [a.pixelgroesse[f] for f in (a.flaeche_bei_uv(u, v) for u, v in g) if f is not None]
+            if not groessen:
                 return None
-            r = self._radius_welt(groesse, raum) / max(a.pixelgroesse[f] * a.R, 1e-12)
+            r = self._radius_welt(groesse, raum) / max(float(np.median(groessen)) * a.R, 1e-12)
         else:
             r = groesse * self.faktor
         R = a.R

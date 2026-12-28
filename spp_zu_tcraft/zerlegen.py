@@ -13,7 +13,16 @@ from .texte import tr
 
 # Painter-Mischmodi: 0 = Kanal aus, 1 = Ersetzen (bei voller Deckkraft wie Normal), 2 = Normal, ...
 AUS = 0
-MISCHMODUS = {1: "Normal", 2: "Normal", 4: "Multiply", 11: "Overlay"}
+# Painters Mischmodi nach Nummer, wie TextureCraft sie nennt (Nummern aus zayphir/spp-to-pawpaint, MIT, dort an
+# Painter nachgemessen). 1 Ersetzen wirkt bei Ebenen wie Normal; 25 Durchreichen gilt für Ordner, bei einer
+# einzelnen Ebene ist es Normal. 26-28 (Normal-Map-Kombinationen) kennt TextureCraft nicht.
+MISCHMODUS = {
+    1: "Normal", 2: "Normal", 3: "Darken", 4: "Multiply", 5: "ColorBurn", 6: "LinearBurn", 7: "Lighten",
+    8: "Screen", 9: "ColorDodge", 10: "LinearDodge", 11: "Overlay", 12: "SoftLight", 13: "HardLight",
+    14: "VividLight", 15: "LinearLight", 16: "PinLight", 17: "Difference", 18: "Exclusion", 19: "Tint",
+    20: "Saturation", 21: "Color", 22: "Value", 23: "Divide", 24: "InverseDivide", 25: "Normal",
+    29: "Subtract", 30: "InverseSubtract", 31: "SignedAddition",
+}
 TOLERANZ = 0.02
 
 

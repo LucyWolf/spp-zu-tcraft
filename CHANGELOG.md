@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.28
+
+**Ebenen mit anderem Mischmodus kamen als „Normal“ an.** Das Tool kannte nur einen Teil von Painters Mischmodi, alle anderen wurden zu „Normal“ und meldeten einen unbekannten Modus. Dazu fehlten Sättigung, Farbe, Wert, Tönung, Teilen und Abziehen in allen Varianten. Jetzt wird die vollständige Tabelle übernommen, gemessen vom Projekt spp-to-pawpaint. Nur Painters drei Normal-Map-Kombinationen haben in TextureCraft kein Gegenstück und melden sich weiter.
+*All Painter blend modes are now mapped (table measured by spp-to-pawpaint); only the three normal-map combine modes have no TextureCraft counterpart.*
+
+**Leuchtende Stellen gingen verloren.** Painters Emissive-Kanal wurde nicht gelesen. Jetzt bekommt ein Set den Kanal, sobald eine Ebene darauf malt, und Farben, Bilder und Masken werden wie bei der Grundfarbe übernommen.
+*The emissive channel is now transferred; sets get it when a layer uses it.*
+
+**Kurze gerade Linien in der UV-Ansicht waren haarfein.** Eine mit Shift gezogene Linie aus zwei Punkten nahm ihre Breite von der einen Fläche unter dem ersten Punkt. War die winzig, wurde die ganze Linie fast unsichtbar. Jetzt zählt der Mittelwert entlang des Strichs. In einem Testprojekt sank die Abweichung beim Körper um 3 %.
+*Straight UV-view lines take their width from the median along the stroke instead of the first face.*
+
+**Malebenen ohne übernommenen Kanal kosteten Zeit.** Schritte, die nur auf Kanäle malen, die TextureCraft nicht bekommt, etwa nur Umgebungsverdeckung, wurden trotzdem nachgerechnet. Jetzt werden sie übersprungen.
+*Paint steps that only touch channels which are not converted are skipped.*
+
+**Große weiche Pinsel konnten den Speicher sprengen.** Ein großer Pinsel mit vielen Tupfern sammelte bei 4096 jeden Treffer einzeln, bevor er zusammengefasst wurde. Im schlimmsten Fall waren das über 60 GB. Jetzt wird laufend zusammengefasst, das Ergebnis ist pixelgleich. Die Suche, welche Punkte ein Tupfer trifft, prüft außerdem nur noch eine Kugel statt eines Würfels um den Tupfer und ist dadurch etwa doppelt so schnell.
+*Brush hits are merged while they are collected (large soft brushes no longer exhaust memory at 4096); the dab reach search is about twice as fast.*
+
 ## 1.0.27
 
 **Symmetrie beim Malen in der UV-Ansicht landete an falschen Stellen.** Wer in Painters UV-Ansicht mit Symmetrie malt, bekommt die Kopie auf der Gegenseite des Modells. Das Tool spiegelte stattdessen in der Textur links gegen rechts. Die Gegenseite liegt in der Textur aber meist ganz woanders, die Kopie landete so mitten auf fremden Flächen: schwarze Linien quer über den Bauch, Flecken, wo keine hingehören. Jetzt wird jeder Punkt eines solchen Strichs aufs Modell gelegt, dort gespiegelt und wieder in die Textur zurückgerechnet. In einem Testprojekt sank die Abweichung zu Painter beim Körper um 43 %, bei den Haaren um 23 %, in einem anderen bei einem Ohren-Set um 84 %.

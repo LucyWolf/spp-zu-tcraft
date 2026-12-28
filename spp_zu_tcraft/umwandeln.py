@@ -23,6 +23,8 @@ MAX_AUFLOESUNG = 8192
 SPEICHER_GB = 10  # Standard-Grenze für den Arbeitsspeicher beim Rechnen der Masken
 BYTE_JE_PUNKT = 300  # Spitze je Abtastpunkt beim Rechnen der Masken (gemessen ~215, mit Luft)
 KANAELE = ("baseColor", "roughness", "metallic", "height", "normal")
+FARBKANAELE = ("baseColor", "emissive")  # Farbbilder in sRGB
+ALLE_KANAELE = KANAELE + ("emissive",)  # Leuchten nur in Sets, die es benutzen (sonst unnötig Grafikspeicher)
 
 
 @dataclass
@@ -173,14 +175,14 @@ class Umwandler:
 
     def _painter_bild(self, adresse, kanal):
         """Ein eingebettetes Painter-Bild als TextureCraft-Ressource (je Adresse und Kanalart einmal)."""
-        schluessel = (adresse, kanal == "baseColor")
+        schluessel = (adresse, kanal in FARBKANAELE)
         if schluessel in self.bilder:
             return self.bilder[schluessel]
         a = self.spp.bild(adresse)
         name = None
         if a is not None:
             stamm = _dateiname(adresse.split("?")[0].strip("/").split("/")[-1])[:60]
-            if kanal == "baseColor":
+            if kanal in FARBKANAELE:
                 name = self._png("%s_%d.png" % (stamm, len(self.bilder)), a, "RGBA")
             else:
                 grau = np.asarray(Image.fromarray(a, "RGBA").convert("L"))
@@ -421,6 +423,15 @@ class Umwandler:
                 relief = {"name": tr("Relief aus Substance"), "art": "relief", "sichtbar": True, "hatMaske": False,
                           "hoehe": h if hat_h else None, "normal": n if hat_n else None, "hinweise": []}
                 sb.hinweise.append(tr("Höhe/Normal als fertiges Bild in „%s“ (unterste Ebene)") % tr("Relief aus Substance"))
+            # Leuchten nur, wenn eine Ebene es setzt
+            self.kanaele = KANAELE
+            if any("emissive" in (nd.get("q") or {}) or "emissive" in (nd.get("inhalt_farben") or {})
+                   or "emissive" in (nd.get("platziert") or {}) for nd in zl.alle(nodes)):
+                try:
+                    tc("textureSet.channel.add", ts=ts, channel="emissive")
+                except Exception:
+                    pass  # schon da
+                self.kanaele = ALLE_KANAELE
             # ganz unten Painters Standardwerte, die überall gelten, wo keine Ebene Rauheit/Metall setzt
             vor = self._anlegen({"name": tr("Grundwerte aus Substance"), "art": "grund", "sichtbar": True,
                                  "hatMaske": False, "hinweise": []}, None, None, vorher)
@@ -547,7 +558,7 @@ class Umwandler:
                     fertig[schluessel] = np.stack([auf_groesse(bilder[schluessel][..., c]) for c in range(4)], -1)
                 b = fertig[schluessel]
                 farbe = (np.clip(b[..., :3], 0, 1) * 255 + 0.5).astype(np.uint8)
-                if ch != "baseColor":
+                if ch not in FARBKANAELE:
                     farbe = np.asarray(Image.fromarray(farbe, "RGB").convert("L"))
                 n.setdefault("platziert", {})[ch] = farbe
                 if alpha is None or ch == "baseColor":
@@ -562,17 +573,17 @@ class Umwandler:
                 m = dk if m is None else m * dk
                 for ch, f in (n.get("inhalt_farben") or {}).items():
                     n["q"][ch] = ("u", list(f))
-                for ch in KANAELE:
+                for ch in ALLE_KANAELE:
                     b = inhalt_bilder.pop((id(n), ch), None)
                     if b is None:
                         continue
                     b = np.stack([auf_groesse(b[..., c]) for c in range(3)], -1)
-                    if ch == "baseColor":
+                    if ch in FARBKANAELE:
                         b = zl.srgb(b)
                     elif ch == "height":
                         b = b + 0.5
                     b = (np.clip(b, 0, 1) * 255 + 0.5).astype(np.uint8)
-                    n.setdefault("platziert", {})[ch] = b if ch in ("baseColor", "normal") else b[..., 0]
+                    n.setdefault("platziert", {})[ch] = b if ch in FARBKANAELE + ("normal",) else b[..., 0]
             if alpha is not None:
                 m = alpha if m is None else m * alpha
             if m is not None:
@@ -652,7 +663,7 @@ class Umwandler:
         if oben:
             tc("layer.select", layer=oben[0]["id"])
         lid = tc("layer.add.fill", name=name)["layer"]
-        for ch in KANAELE:
+        for ch in getattr(self, "kanaele", KANAELE):
             tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
         bild = self._png("deckkraft_%d.png" % lid, (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8), "L")
         tc("layer.fill.set", layer=lid, channel="opacity", image=bild)
@@ -674,11 +685,11 @@ class Umwandler:
             lid = tc("layer.add.group", name=n["name"])["layer"]
         elif n["art"] == "grund":
             lid = tc("layer.add.fill", name=n["name"], roughness=0.3, metallic=0.0)["layer"]
-            for ch in ("baseColor", "height", "normal"):
+            for ch in ("baseColor", "height", "normal") + tuple(c for c in getattr(self, "kanaele", ()) if c == "emissive"):
                 tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
         elif n["art"] == "relief":
             lid = tc("layer.add.fill", name=n["name"])["layer"]
-            for ch in ("baseColor", "roughness", "metallic"):
+            for ch in ("baseColor", "roughness", "metallic") + tuple(c for c in getattr(self, "kanaele", ()) if c == "emissive"):
                 tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
             if n["hoehe"] is not None:
                 h16 = np.clip((n["hoehe"] + 0.5) * 65535 + 0.5, 0, 65535)
@@ -711,9 +722,9 @@ class Umwandler:
             m = n.get("maskenbild")
             kasten = None
             if platziert and m is not None and m.max() >= 0.5 / 255 and not any(
-                    (q.get(ch) or ("",))[0] == "b" and ch not in platziert for ch in KANAELE):
+                    (q.get(ch) or ("",))[0] == "b" and ch not in platziert for ch in getattr(self, "kanaele", KANAELE)):
                 kasten = self._kasten((np.clip(m, 0, 1) * 255 + 0.5).astype(np.uint8))
-            for ch in KANAELE:
+            for ch in getattr(self, "kanaele", KANAELE):
                 src = q.get(ch)
                 try:
                     gelegt = platziert.get(ch)
@@ -736,6 +747,9 @@ class Umwandler:
                             tc("layer.fill.set", layer=lid, channel=ch, image=name, **extra)
                             continue
                     elif src and src[0] == "u" and ch in ("baseColor", "roughness", "metallic"):
+                        continue
+                    elif src and src[0] == "u" and ch == "emissive":
+                        tc("layer.fill.set", layer=lid, channel="emissive", color=[float(x) for x in src[1][:3]])
                         continue
                     elif src and src[0] == "u" and ch == "height":
                         tc("layer.fill.set", layer=lid, channel="height", value=float(src[1][0]) + 0.5)
@@ -781,7 +795,7 @@ class Umwandler:
         # sonst steckt im Bild die ganze Textur, auch alles längst Nachgebaute.
         drin = _dehnen(maske, 2) if maske is not None else None
         leer = self.leer.get(ts)
-        for ch in KANAELE:
+        for ch in getattr(self, "kanaele", KANAELE):
             if ch == "baseColor" and "baseColor" in E:
                 if leer is not None or drin is not None:  # leere und nicht übernommene Stellen durchsichtig
                     sichtbar = np.ones(E[ch].shape[:2], bool)

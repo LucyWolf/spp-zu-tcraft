@@ -20,7 +20,7 @@ import numpy as np
 from .texte import tr
 
 # Painters Kanal-Bits
-KANAL = {1: "baseColor", 2: "height", 128: "roughness", 8192: "metallic", 4194304: "normal"}
+KANAL = {1: "baseColor", 2: "height", 16: "emissive", 128: "roughness", 8192: "metallic", 4194304: "normal"}
 
 
 def _kombinieren(h, k):
@@ -544,7 +544,9 @@ class SppDatei:
         out = {}
         for k, name in self._zuordnung(mat, g).items():
             kg = g[name]
-            out[k] = {ch: _einheitlich(ch, cache_werte(bytes(kg[str(bit)][()]))) for bit, ch in KANAL.items() if str(bit) in kg}
+            # Leuchten wird nicht mit Painter verglichen: nicht erst auspacken
+            out[k] = {ch: _einheitlich(ch, cache_werte(bytes(kg[str(bit)][()]))) for bit, ch in KANAL.items()
+                      if str(bit) in kg and ch != "emissive"}
         return out
 
     def bild(self, url: str) -> np.ndarray | None:
