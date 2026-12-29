@@ -47,6 +47,8 @@ def main():
                     help="memory limit in GB for computing masks (default 10); less memory takes longer")
     ap.add_argument("--kerne", "--cores", type=int, default=0,
                     help="CPU cores for computing masks (default 0: all but two)")
+    ap.add_argument("--kein-abgleich", "--no-match", action="store_true",
+                    help="do not match masks to Painter's final image and add no compensation layer")
     a = ap.parse_args(args)
     from . import texte
     texte.setzen(os.environ.get("SPP_ZU_TCRAFT_SPRACHE", "en"))
@@ -55,7 +57,8 @@ def main():
 
     def melden(text, anteil=None):
         print(("[%3d %%] " % round(anteil * 100) if anteil is not None else "        ") + text, flush=True)
-    b = umwandeln(a.spp, ziel, a.aufloesung, a.texturecraft, melden, speicher_gb=a.speicher, kerne=a.kerne)
+    b = umwandeln(a.spp, ziel, a.aufloesung, a.texturecraft, melden, speicher_gb=a.speicher, kerne=a.kerne,
+                  abgleich=not a.kein_abgleich)
     print()
     print(b.text())
     return 0

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.30
+
+**Abgleich mit Painters fertigem Bild.** Nicht alles in einer .spp lässt sich nachbauen: Painter zeigte zum Beispiel weiße Pinselflecken auf einer Stirn nicht, obwohl sie in den gespeicherten Strichen stehen, und Farbauswahl-Masken, Prozedurale oder Muster fehlen in TextureCraft ganz. Jede .spp enthält aber Painters fertiges Bild. Nach dem Nachbau vergleicht das Tool jetzt jede Stelle damit. Wo eine Farbe falsch ist, sucht es die einfarbige Ebene, deren Farbe dort in Painter zu sehen ist, öffnet deren Maske an dieser Stelle und schließt die deckenden Ebenen darüber. Die Ebenen bleiben dadurch bearbeitbar. Was danach noch abweicht, kommt als fertiges Bild in eine oberste Ebene „Ausgleich aus Substance“, nur an diesen Stellen. In einem Testprojekt stieg der Körper von 87 % auf fast 100 % wie in Painter, die Haare von 55 % auf 100 %. Der Bericht nennt beide Werte. Abschaltbar in den Einstellungen oder mit `--kein-abgleich`.
+*New: after rebuilding, masks are matched against Painter's embedded final image; uniform-colour layers are opened or closed where needed, and whatever still differs goes into a top layer "Compensation from Substance". Can be turned off in the settings or with `--no-match`.*
+
+Damit das auch bei 4096 in den Speicher passt: TextureCraft hält jedes eingespielte Bild in voller Größe, auch nachdem seine Ebene entfernt wurde. Bilder von Masken, die der Abgleich ersetzt, werden deshalb wieder freigegeben. Die Ausgleichsebene enthält nur den Ausschnitt, in dem sie wirkt, und nur die Kanäle, die dort abweichen. Abweichungen von höchstens 2 Pixeln Breite (Kanten, die beide Programme verschieden filtern) bekommen kein Bild.
+*To fit at 4096: images of replaced masks are released in TextureCraft, and the compensation layer only holds the cropped area and the channels that differ. Lines up to 2 pixels wide (edge filtering) are left out.*
+
 ## 1.0.29
 
 **Dreiecksmuster an Lippen, Nase und Augen.** Mit Painters Polygon-Füllwerkzeug kann man über das Modell ziehen statt einzeln zu klicken; gefüllt wird alles, worüber der Zeiger fährt. In der Datei stehen aber nur die einzelnen Mausereignisse, ein Punkt alle paar Millimeter. Das Tool füllte nur die Dreiecke unter diesen Punkten, dazwischen blieben Lücken, durch die die Ebene darunter schaute: schwarz-weiße oder rote Dreiecke. Jetzt wird die Strecke zwischen zwei Punkten derselben Ziehbewegung mitgefüllt. Im Testprojekt sank die Abweichung beim Körper um 2 %, rund um Nase und Ohren um 38 %.

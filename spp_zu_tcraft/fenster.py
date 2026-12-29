@@ -7,7 +7,7 @@ import traceback
 
 from PySide6.QtCore import QObject, QSettings, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QIcon
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -287,6 +287,7 @@ class Fenster(QMainWindow):
         spp, cli = self.spp, self.cli
         speicher = float(self.einst.value("speicher_gb", 10))
         kerne = int(self.einst.value("kerne", 0) or 0)
+        abgl = str(self.einst.value("abgleich", "true")).lower() not in ("false", "0")
         self.bericht.clear()
         self.ordner_knopf.setVisible(False)
         self.los_knopf.setEnabled(False)
@@ -300,7 +301,8 @@ class Fenster(QMainWindow):
             from .umwandeln import umwandeln
             return umwandeln(spp, ziel, R, cli,
                              melden=lambda text, anteil=None: arb.stand.emit(text, -1.0 if anteil is None else anteil),
-                             abbrechen=lambda: arb.stopp, speicher_gb=speicher, kerne=kerne)
+                             abbrechen=lambda: arb.stopp, speicher_gb=speicher, kerne=kerne,
+                             abgleich=abgl)
         self._starten(aufgabe, self._fertig, self._fehler, self._stand)
 
     def _stand(self, text, anteil):
@@ -405,6 +407,15 @@ class Einstellungen(QDialog):
         zeile.addWidget(self.kerne)
         zeile.addStretch(1)
         lay.addLayout(zeile)
+
+        self.abgleich = QCheckBox(tr("Mit Painters fertigem Bild abgleichen"))
+        self.abgleich.setChecked(str(QSettings().value("abgleich", "true")).lower() not in ("false", "0"))
+        self.abgleich.setToolTip(tr("Wo der Nachbau anders aussieht als in Painter, werden die Masken nach Painters "
+                                    "fertigem Bild gerichtet; was dann noch abweicht, kommt als fertiges Bild in die "
+                                    "oberste Ebene „Ausgleich aus Substance“. Aus: nur das, was sich aus den "
+                                    "Malschritten nachrechnen lässt."))
+        self.abgleich.toggled.connect(lambda v: QSettings().setValue("abgleich", bool(v)))
+        lay.addWidget(self.abgleich)
 
         lay.addSpacing(12)
         lay.addWidget(QLabel(tr("Installierte Version: %s") % VERSION))

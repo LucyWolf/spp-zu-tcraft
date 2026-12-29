@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import zerlegen as zl
+from . import abgleich, zerlegen as zl
 from .texte import tr
 from .spp import SppDatei, obj_schreiben
 from .masken import Atlas, Nachbau, kerne_setzen as masken_kerne_setzen
@@ -145,8 +145,9 @@ def _abdeckung(meshes, mat_index, raster):
 
 class Umwandler:
     def __init__(self, spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None,
-                 speicher_gb=SPEICHER_GB, kerne=0):
+                 speicher_gb=SPEICHER_GB, kerne=0, abgleich=True):
         self.spp_pfad = spp_pfad
+        self.abgleich = bool(abgleich)
         masken_kerne_setzen(kerne)
         self.ziel = ziel_pfad
         self.wahl = int(aufloesung or 0)  # 0: je Texture Set wie in Painter
@@ -171,7 +172,27 @@ class Umwandler:
             Image.fromarray(a.astype(np.uint16)).save(voll)
         else:
             Image.fromarray(np.ascontiguousarray(a), modus).save(voll)
-        return self.tc.raw("resource.import", path=pfad.replace(os.sep, "/"))["name"]
+        name = self.tc.raw("resource.import", path=pfad.replace(os.sep, "/"))["name"]
+        if getattr(self, "_res_log", None) is not None:
+            self._res_log.append(name)
+        return name
+
+    def _res_entfernen(self, namen, ts):
+        """Eingespielte Bilder wieder freigeben: TextureCraft hält jedes (4K: ~300 MB), auch wenn die Ebene weg ist.
+        Nur was kein anderes Set und kein geteiltes Painter-Bild mehr braucht."""
+        geteilt = set(self.bilder.values())
+        for t, namen_t in self.res_je_set.items():
+            if t != ts:
+                geteilt.update(namen_t)
+        weg = {n for n in namen if n not in geteilt}
+        for n in weg:
+            try:
+                self.tc("resource.remove", name=n)
+            except Exception:
+                pass
+        mb = getattr(self, "maskenbilder", {})
+        for k in [k for k, v in mb.items() if v in weg]:
+            del mb[k]
 
     def _painter_bild(self, adresse, kanal):
         """Ein eingebettetes Painter-Bild als TextureCraft-Ressource (je Adresse und Kanalart einmal)."""
@@ -205,6 +226,8 @@ class Umwandler:
         nm = gemerkt.get(schluessel)
         if nm is None:
             nm = gemerkt[schluessel] = self._png("maske_%d.png" % lid, stueck, "L")
+        elif getattr(self, "_res_log", None) is not None:
+            self._res_log.append(nm)  # geteiltes Bild: auch dieses Set braucht es
         e = self.tc("mask.add.bitmap", layer=lid, image=nm)["effect"]
         self._ausschnitt_legen(kasten, m8.shape, effect=e)
         return e
@@ -283,7 +306,15 @@ class Umwandler:
                 # 4096 je Set rund 400 MB im Speicher, bei vielen Sets mehr als die Masken selbst brauchen
                 if not sb.fehler:
                     self.melden(tr("Mit Substance vergleichen") + ": " + mat.name)
-                    sb.ende = self._vergleich(mat, ts)[2]
+                    abw, _, sb.ende, _ = self._vergleich(mat, ts)
+                    if self.abgleich and sb.ende < 1.0:
+                        try:
+                            self._abgleichen(mat, ts, sb, abw)
+                        except InterruptedError:
+                            raise
+                        except Exception as e:
+                            sb.hinweise.append(tr("Abgleich mit Substance fehlgeschlagen: %s") % e)
+                getattr(self, "bau", {}).pop(ts, None)
                 for lager in (getattr(self, "ergebnisse", {}), getattr(self, "abdeckung", {}), getattr(self, "leer", {})):
                     lager.pop(ts, None)
             for mat, ts in arbeit:
@@ -439,9 +470,16 @@ class Umwandler:
             if relief:
                 vor = self._anlegen(relief, vor, None, vorher)
                 angelegt.append(vor)
+            unten = vor
+            self._res_log = []
             for nd in nodes:
                 vor = self._anlegen(nd, vor, None, vorher)
                 angelegt.append(vor)
+            self.bau = getattr(self, "bau", {})
+            self.bau[ts] = (nodes, unten, angelegt[len(angelegt) - len(nodes):])
+            self.res_je_set = getattr(self, "res_je_set", {})
+            self.res_je_set[ts] = set(self._res_log)
+            self._res_log = None
             for a in vorher:
                 tc("layer.remove", layer=a)
             for nd in zl.alle(nodes):
@@ -782,7 +820,7 @@ class Umwandler:
                 vor = self._anlegen(c, vor, lid, vorher)
         return lid
 
-    def _fertigbild(self, ts, E, vorher, name=tr("Fertig aus Substance"), maske=None):
+    def _fertigbild(self, ts, E, vorher, name=tr("Fertig aus Substance"), maske=None, kanaele=None):
         """Painters Ergebnis als eine Bild-Ebene (Notlösung für ein ganzes Set, oder als Rest-Ebene mit Maske)."""
         tc = self.tc
         tc("textureSet.select", ts=ts)
@@ -794,9 +832,17 @@ class Umwandler:
         # Als Rest-Ebene nur das ins Bild, was sie übernimmt (mit etwas Rand gegen Farbsäume beim Filtern);
         # sonst steckt im Bild die ganze Textur, auch alles längst Nachgebaute.
         drin = _dehnen(maske, 2) if maske is not None else None
+        # Als Rest-Ebene nur den Bereich ins Bild, in dem sie wirkt: TextureCraft hält jedes Bild in voller Größe
+        # als Fließkomma (4096²: ~270 MB), auch wenn nur ein Fleck darin ist.
+        kasten = self._kasten(maske) if maske is not None else None
+
+        def zu(a):
+            return a if kasten is None else np.ascontiguousarray(a[kasten[0]:kasten[1], kasten[2]:kasten[3]])
         leer = self.leer.get(ts)
         for ch in getattr(self, "kanaele", KANAELE):
-            if ch == "baseColor" and "baseColor" in E:
+            if kanaele is not None and ch not in kanaele:  # Kanal weicht nicht ab: kein Bild (4K: ~300 MB je Bild)
+                tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
+            elif ch == "baseColor" and "baseColor" in E:
                 if leer is not None or drin is not None:  # leere und nicht übernommene Stellen durchsichtig
                     sichtbar = np.ones(E[ch].shape[:2], bool)
                     if leer is not None:
@@ -805,20 +851,22 @@ class Umwandler:
                         sichtbar &= drin
                     rgba = np.dstack([np.where(sichtbar[..., None], E[ch], 0).astype(np.uint8),
                                       np.where(sichtbar, 255, 0).astype(np.uint8)])
-                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), rgba, "RGBA"))
+                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), zu(rgba), "RGBA"))
                 else:
-                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), E[ch], "RGB"))
+                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), zu(E[ch]), "RGB"))
             elif ch in ("roughness", "metallic") and ch in E:
                 w = E[ch] if drin is None else np.where(drin, E[ch], 0).astype(np.uint8)
-                tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), w, "L"))
+                tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), zu(w), "L"))
             else:
                 tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
-        self._ueber_kacheln(layer=lid)
+        if kasten is not None:
+            self._ausschnitt_legen(kasten, maske.shape, layer=lid)
+        else:
+            self._ueber_kacheln(layer=lid)
         if top is not None and top != lid:
             tc("layer.move", layer=lid, above=top)
-        if maske is not None:
-            e = tc("mask.add.bitmap", layer=lid, image=self._png("rest_maske_%d.png" % lid, maske.astype(np.uint8) * 255, "L"))["effect"]
-            self._ueber_kacheln(effect=e)
+        if maske is not None:  # nötig: TextureCraft beachtet die Durchsichtigkeit im Füllbild nicht
+            self._maske_legen(lid, maske.astype(np.uint8) * 255)
         for a in vorher:
             try:
                 tc("layer.remove", layer=a)
@@ -827,6 +875,49 @@ class Umwandler:
         return lid
 
     # ------------------------------------------------------------ Vergleich und Rest
+
+    def _abgleichen(self, mat, ts, sb, abw):
+        """Abgleich mit Painters fertigem Bild (siehe abgleich.py), danach eine Ausgleichsebene für den Rest."""
+        tc = self.tc
+        E = self.ergebnisse[ts]
+        cov = self.abdeckung[ts]
+        flaeche = max(int(cov.sum()), 1)
+        vorher_ende = sb.ende
+        bau = getattr(self, "bau", {}).get(ts)
+        if bau is not None and self.farb_abw is not None and self.farb_abw.any():
+            nodes, unten, lids = bau
+            self.melden(tr("Abgleich mit Substance: %s") % mat.name)
+            gerichtet, ebenen = abgleich.abgleichen(nodes, E["baseColor"], self.farb_abw)
+            if ebenen:
+                tc("textureSet.select", ts=ts)
+                for a in lids:
+                    tc("layer.remove", layer=a)
+                vor, neu = unten, []
+                self._res_log = []
+                for nd in nodes:
+                    vor = self._anlegen(nd, vor, None, [unten])
+                    neu.append(vor)
+                self.bau[ts] = (nodes, unten, neu)
+                alt, self.res_je_set[ts] = self.res_je_set.get(ts, set()), set(self._res_log)
+                self._res_log = None
+                self._res_entfernen(alt - self.res_je_set[ts], ts)
+                abw, _, sb.ende, _ = self._vergleich(mat, ts)
+                sb.hinweise.append(tr("Abgleich mit Substance: %d Masken an Painters Ergebnis gerichtet (%.1f %% der "
+                                      "Fläche)") % (ebenen, 100.0 * gerichtet / flaeche))
+        abw = abw & cov
+        # Nur zusammenhängende Flächen: bis 2 Pixel breite Linien (Kanten, die TextureCraft und Painter verschieden
+        # filtern) sind am Modell nicht zu sehen, würden den Ausschnitt aber über die ganze Textur ziehen.
+        kern = _dehnen(~_dehnen(~abw, 1), 1)
+        abw = abw & _dehnen(kern, 2)
+        if abw.any():
+            name = tr("Ausgleich aus Substance")
+            kan = {ch for ch, d in (self.kanal_abw or {}).items() if (d & abw).any()} or None
+            self._fertigbild(ts, E, [], name=name, maske=_dehnen(abw, 1), kanaele=kan)
+            sb.ebenen += 1
+            sb.hinweise.append(tr("Was danach noch abwich (%.1f %% der Fläche), liegt als fertiges Bild in „%s“ "
+                                  "(oberste Ebene)") % (100.0 * abw.sum() / flaeche, name))
+            sb.ende = self._vergleich(mat, ts)[2]
+        sb.hinweise.append(tr("Ohne Abgleich %.1f %% wie in Painter") % (vorher_ende * 100))
 
     def _vergleich(self, mat, ts):
         """TextureCraft rechnen lassen und mit Painter vergleichen. Gibt (abweichung, farbanteil, gesamtanteil, rauheitsanteil)."""
@@ -851,6 +942,8 @@ class Umwandler:
                 out[r.feld(u, v)] = a
             return out
         abw = np.zeros(cov.shape, bool)
+        self.farb_abw = None
+        self.kanal_abw = {}
         farbe = lade("baseColor", "RGB")
         fa = 1.0
         if farbe is not None and "baseColor" in E:
@@ -858,6 +951,8 @@ class Umwandler:
             if self.leer.get(ts) is not None:
                 d &= ~self.leer[ts]
             abw |= d
+            self.farb_abw = d & cov
+            self.kanal_abw["baseColor"] = self.farb_abw
             fa = 1 - d[cov].mean() if cov.any() else 1.0
         ra = 1.0
         for ch in ("roughness", "metallic"):
@@ -865,6 +960,7 @@ class Umwandler:
             if b is not None and ch in E:
                 d = np.abs(b.astype(int) - E[ch].astype(int)) > 10
                 abw |= d
+                self.kanal_abw[ch] = d & cov
                 if ch == "roughness":
                     ra = 1 - d[cov].mean() if cov.any() else 1.0
         abw &= cov
@@ -880,5 +976,5 @@ class Umwandler:
 
 
 def umwandeln(spp_pfad, ziel_pfad, aufloesung=2048, cli=None, melden=None, abbrechen=None,
-              speicher_gb=SPEICHER_GB, kerne=0) -> Bericht:
-    return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen, speicher_gb, kerne).los()
+              speicher_gb=SPEICHER_GB, kerne=0, abgleich=True) -> Bericht:
+    return Umwandler(spp_pfad, ziel_pfad, aufloesung, cli, melden, abbrechen, speicher_gb, kerne, abgleich).los()
