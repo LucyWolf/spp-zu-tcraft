@@ -820,7 +820,7 @@ class Umwandler:
                 vor = self._anlegen(c, vor, lid, vorher)
         return lid
 
-    def _fertigbild(self, ts, E, vorher, name=tr("Fertig aus Substance"), maske=None, kanaele=None):
+    def _fertigbild(self, ts, E, vorher, name=tr("Fertig aus Substance"), maske=None):
         """Painters Ergebnis als eine Bild-Ebene (Notlösung für ein ganzes Set, oder als Rest-Ebene mit Maske)."""
         tc = self.tc
         tc("textureSet.select", ts=ts)
@@ -832,17 +832,9 @@ class Umwandler:
         # Als Rest-Ebene nur das ins Bild, was sie übernimmt (mit etwas Rand gegen Farbsäume beim Filtern);
         # sonst steckt im Bild die ganze Textur, auch alles längst Nachgebaute.
         drin = _dehnen(maske, 2) if maske is not None else None
-        # Als Rest-Ebene nur den Bereich ins Bild, in dem sie wirkt: TextureCraft hält jedes Bild in voller Größe
-        # als Fließkomma (4096²: ~270 MB), auch wenn nur ein Fleck darin ist.
-        kasten = self._kasten(maske) if maske is not None else None
-
-        def zu(a):
-            return a if kasten is None else np.ascontiguousarray(a[kasten[0]:kasten[1], kasten[2]:kasten[3]])
         leer = self.leer.get(ts)
         for ch in getattr(self, "kanaele", KANAELE):
-            if kanaele is not None and ch not in kanaele:  # Kanal weicht nicht ab: kein Bild (4K: ~300 MB je Bild)
-                tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
-            elif ch == "baseColor" and "baseColor" in E:
+            if ch == "baseColor" and "baseColor" in E:
                 if leer is not None or drin is not None:  # leere und nicht übernommene Stellen durchsichtig
                     sichtbar = np.ones(E[ch].shape[:2], bool)
                     if leer is not None:
@@ -851,22 +843,20 @@ class Umwandler:
                         sichtbar &= drin
                     rgba = np.dstack([np.where(sichtbar[..., None], E[ch], 0).astype(np.uint8),
                                       np.where(sichtbar, 255, 0).astype(np.uint8)])
-                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), zu(rgba), "RGBA"))
+                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), rgba, "RGBA"))
                 else:
-                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), zu(E[ch]), "RGB"))
+                    tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_farbe.png" % (_dateiname(name), lid), E[ch], "RGB"))
             elif ch in ("roughness", "metallic") and ch in E:
                 w = E[ch] if drin is None else np.where(drin, E[ch], 0).astype(np.uint8)
-                tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), zu(w), "L"))
+                tc("layer.fill.set", layer=lid, channel=ch, image=self._png("%s_%d_%s.png" % (_dateiname(name), lid, ch), w, "L"))
             else:
                 tc("layer.fill.set", layer=lid, channel=ch, enabled=False)
-        if kasten is not None:
-            self._ausschnitt_legen(kasten, maske.shape, layer=lid)
-        else:
-            self._ueber_kacheln(layer=lid)
+        self._ueber_kacheln(layer=lid)
         if top is not None and top != lid:
             tc("layer.move", layer=lid, above=top)
-        if maske is not None:  # nötig: TextureCraft beachtet die Durchsichtigkeit im Füllbild nicht
-            self._maske_legen(lid, maske.astype(np.uint8) * 255)
+        if maske is not None:
+            e = tc("mask.add.bitmap", layer=lid, image=self._png("rest_maske_%d.png" % lid, maske.astype(np.uint8) * 255, "L"))["effect"]
+            self._ueber_kacheln(effect=e)
         for a in vorher:
             try:
                 tc("layer.remove", layer=a)
@@ -877,7 +867,7 @@ class Umwandler:
     # ------------------------------------------------------------ Vergleich und Rest
 
     def _abgleichen(self, mat, ts, sb, abw):
-        """Abgleich mit Painters fertigem Bild (siehe abgleich.py), danach eine Ausgleichsebene für den Rest."""
+        """Abgleich mit Painters fertigem Bild (siehe abgleich.py); nur Masken, keine Bild-Ebene."""
         tc = self.tc
         E = self.ergebnisse[ts]
         cov = self.abdeckung[ts]
@@ -904,20 +894,8 @@ class Umwandler:
                 abw, _, sb.ende, _ = self._vergleich(mat, ts)
                 sb.hinweise.append(tr("Abgleich mit Substance: %d Masken an Painters Ergebnis gerichtet (%.1f %% der "
                                       "Fläche)") % (ebenen, 100.0 * gerichtet / flaeche))
-        abw = abw & cov
-        # Nur zusammenhängende Flächen: bis 2 Pixel breite Linien (Kanten, die TextureCraft und Painter verschieden
-        # filtern) sind am Modell nicht zu sehen, würden den Ausschnitt aber über die ganze Textur ziehen.
-        kern = _dehnen(~_dehnen(~abw, 1), 1)
-        abw = abw & _dehnen(kern, 2)
-        if abw.any():
-            name = tr("Ausgleich aus Substance")
-            kan = {ch for ch, d in (self.kanal_abw or {}).items() if (d & abw).any()} or None
-            self._fertigbild(ts, E, [], name=name, maske=_dehnen(abw, 1), kanaele=kan)
-            sb.ebenen += 1
-            sb.hinweise.append(tr("Was danach noch abwich (%.1f %% der Fläche), liegt als fertiges Bild in „%s“ "
-                                  "(oberste Ebene)") % (100.0 * abw.sum() / flaeche, name))
-            sb.ende = self._vergleich(mat, ts)[2]
-        sb.hinweise.append(tr("Ohne Abgleich %.1f %% wie in Painter") % (vorher_ende * 100))
+        if round(sb.ende * 1000) != round(vorher_ende * 1000):
+            sb.hinweise.append(tr("Ohne Abgleich %.1f %% wie in Painter") % (vorher_ende * 100))
 
     def _vergleich(self, mat, ts):
         """TextureCraft rechnen lassen und mit Painter vergleichen. Gibt (abweichung, farbanteil, gesamtanteil, rauheitsanteil)."""
@@ -943,7 +921,6 @@ class Umwandler:
             return out
         abw = np.zeros(cov.shape, bool)
         self.farb_abw = None
-        self.kanal_abw = {}
         farbe = lade("baseColor", "RGB")
         fa = 1.0
         if farbe is not None and "baseColor" in E:
@@ -952,7 +929,6 @@ class Umwandler:
                 d &= ~self.leer[ts]
             abw |= d
             self.farb_abw = d & cov
-            self.kanal_abw["baseColor"] = self.farb_abw
             fa = 1 - d[cov].mean() if cov.any() else 1.0
         ra = 1.0
         for ch in ("roughness", "metallic"):
@@ -960,7 +936,6 @@ class Umwandler:
             if b is not None and ch in E:
                 d = np.abs(b.astype(int) - E[ch].astype(int)) > 10
                 abw |= d
-                self.kanal_abw[ch] = d & cov
                 if ch == "roughness":
                     ra = 1 - d[cov].mean() if cov.any() else 1.0
         abw &= cov

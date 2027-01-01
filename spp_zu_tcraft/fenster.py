@@ -410,10 +410,9 @@ class Einstellungen(QDialog):
 
         self.abgleich = QCheckBox(tr("Mit Painters fertigem Bild abgleichen"))
         self.abgleich.setChecked(str(QSettings().value("abgleich", "true")).lower() not in ("false", "0"))
-        self.abgleich.setToolTip(tr("Wo der Nachbau anders aussieht als in Painter, werden die Masken nach Painters "
-                                    "fertigem Bild gerichtet; was dann noch abweicht, kommt als fertiges Bild in die "
-                                    "oberste Ebene „Ausgleich aus Substance“. Aus: nur das, was sich aus den "
-                                    "Malschritten nachrechnen lässt."))
+        self.abgleich.setToolTip(tr("Wo der Nachbau anders aussieht als in Painter, werden die Masken der Ebenen nach "
+                                    "Painters fertigem Bild gerichtet. Es kommen keine Bild-Ebenen dazu, alles bleibt "
+                                    "bemalbar. Aus: nur das, was sich aus den Malschritten nachrechnen lässt."))
         self.abgleich.toggled.connect(lambda v: QSettings().setValue("abgleich", bool(v)))
         lay.addWidget(self.abgleich)
 

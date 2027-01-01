@@ -5,7 +5,7 @@ nachrechnen (Filter, die nur Painter kennt, Striche, deren Wirkung Painter ander
 aber in jeder Datei. An jeder Stelle mit falscher Farbe wird die oberste Ebene gesucht, deren Farbe dort Painters
 Ergebnis ergibt: ihre Maske wird dort geöffnet, deckende Ebenen darüber werden dort geschlossen. Durchscheinende
 Ebenen darüber (Multiplizieren, Überlagern, geringe Deckkraft) bleiben und werden mitgerechnet. Was so nicht
-aufgeht, bleibt für die Ausgleichsebene."""
+aufgeht, bleibt wie nachgebaut: es kommt keine Bild-Ebene dazu, alles bleibt bemalbar."""
 from __future__ import annotations
 
 import numpy as np

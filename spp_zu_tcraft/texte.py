@@ -25,15 +25,12 @@ _EN = {
     "Malebene: Schritt %s fehlgeschlagen: %s": "Paint layer: step %s failed: %s",
     "Prozessorkerne zum Rechnen:": "CPU cores for computing:",
     "Mit Painters fertigem Bild abgleichen": "Match with Painter's final image",
-    "Wo der Nachbau anders aussieht als in Painter, werden die Masken nach Painters fertigem Bild gerichtet; was dann noch abweicht, kommt als fertiges Bild in die oberste Ebene „Ausgleich aus Substance“. Aus: nur das, was sich aus den Malschritten nachrechnen lässt.":
-        "Where the rebuild looks different from Painter, the masks are corrected using Painter's final image; whatever still differs goes as a finished image into the top layer “Compensation from Substance”. Off: only what can be recomputed from the painting steps.",
+    "Wo der Nachbau anders aussieht als in Painter, werden die Masken der Ebenen nach Painters fertigem Bild gerichtet. Es kommen keine Bild-Ebenen dazu, alles bleibt bemalbar. Aus: nur das, was sich aus den Malschritten nachrechnen lässt.":
+        "Where the rebuild looks different from Painter, the layer masks are corrected using Painter's final image. No image layers are added, everything stays paintable. Off: only what can be recomputed from the painting steps.",
     "Abgleich mit Substance: %s": "Matching with Substance: %s",
     "Abgleich mit Substance fehlgeschlagen: %s": "Matching with Substance failed: %s",
     "Abgleich mit Substance: %d Masken an Painters Ergebnis gerichtet (%.1f %% der Fläche)":
         "Matching with Substance: %d masks corrected to Painter's result (%.1f %% of the area)",
-    "Ausgleich aus Substance": "Compensation from Substance",
-    "Was danach noch abwich (%.1f %% der Fläche), liegt als fertiges Bild in „%s“ (oberste Ebene)":
-        "What still differed afterwards (%.1f %% of the area) is a finished image in “%s” (top layer)",
     "Ohne Abgleich %.1f %% wie in Painter": "Without matching %.1f %% as in Painter",
     "automatisch": "automatic",
     "So viele Kerne rechnen die Masken gleichzeitig. Automatisch: alle bis auf zwei, damit der Rechner bedienbar bleibt. Weniger Kerne: langsamer, gleiches Ergebnis.":

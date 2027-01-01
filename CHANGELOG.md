@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.31
+
+**Keine Bild-Ebene „Ausgleich aus Substance“ mehr.** 1.0.30 legte alles, was nach dem Abgleich noch von Painter abwich, als fertiges Bild in eine oberste Ebene. Die ließ sich nicht bemalen und passte nicht zum Ziel, die Ebenen so zu übernehmen, wie sie in Painter angelegt sind. Der Abgleich richtet jetzt nur noch die Masken der vorhandenen Ebenen. Was sich so nicht richten lässt, bleibt wie nachgebaut.
+*The "Compensation from Substance" image layer is gone: it could not be painted on. Matching now only corrects the masks of the existing layers.*
+
 ## 1.0.30
 
 **Abgleich mit Painters fertigem Bild.** Nicht alles in einer .spp lässt sich nachbauen: Painter zeigte zum Beispiel weiße Pinselflecken auf einer Stirn nicht, obwohl sie in den gespeicherten Strichen stehen, und Farbauswahl-Masken, Prozedurale oder Muster fehlen in TextureCraft ganz. Jede .spp enthält aber Painters fertiges Bild. Nach dem Nachbau vergleicht das Tool jetzt jede Stelle damit. Wo eine Farbe falsch ist, sucht es die einfarbige Ebene, deren Farbe dort in Painter zu sehen ist, öffnet deren Maske an dieser Stelle und schließt die deckenden Ebenen darüber. Die Ebenen bleiben dadurch bearbeitbar. Was danach noch abweicht, kommt als fertiges Bild in eine oberste Ebene „Ausgleich aus Substance“, nur an diesen Stellen. In einem Testprojekt stieg der Körper von 87 % auf fast 100 % wie in Painter, die Haare von 55 % auf 100 %. Der Bericht nennt beide Werte. Abschaltbar in den Einstellungen oder mit `--kein-abgleich`.
